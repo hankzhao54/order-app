@@ -674,4 +674,9 @@ export const hu: Record<MessageKey, string> = {
   "cat.storageInfo": "Tárolás (szállítólevél)",
   "cat.storageInfoHint": "A szállítólevélen a termék alatt jelenik meg.",
   "cat.allergensHint": "A szállítólevélre kerül. Ha üres, a kapcsolt receptből jön.",
+  "deliv.day": "Szállítási nap",
+  "deliv.overdue": "Lejárt",
+  "deliv.today": "Ma",
+  "deliv.nStores": "{n} bolt",
+  "kitchen.bucketLate": "Korábbi hetekből maradt",
 }

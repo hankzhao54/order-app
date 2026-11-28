@@ -693,6 +693,11 @@ export const en = {
   "cat.storageInfo": "Storage (delivery note)",
   "cat.storageInfoHint": "Printed under the product on the delivery note.",
   "cat.allergensHint": "Printed on the delivery note. Empty = taken from the linked recipe.",
+  "deliv.day": "Delivery day",
+  "deliv.overdue": "Overdue",
+  "deliv.today": "Today",
+  "deliv.nStores": "{n} stores",
+  "kitchen.bucketLate": "Left over from earlier weeks",
 } as const
 
 export type MessageKey = keyof typeof en

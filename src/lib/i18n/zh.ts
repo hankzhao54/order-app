@@ -674,4 +674,9 @@ export const zh: Record<MessageKey, string> = {
   "cat.storageInfo": "储存条件（送货单）",
   "cat.storageInfoHint": "印在送货单上该产品下方。",
   "cat.allergensHint": "印在送货单上。不选就用关联菜谱里的过敏原。",
+  "deliv.day": "送货日",
+  "deliv.overdue": "逾期未送",
+  "deliv.today": "今天",
+  "deliv.nStores": "{n} 家店",
+  "kitchen.bucketLate": "以前几周没做完的",
 }

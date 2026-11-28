@@ -68,12 +68,13 @@ describe('status', () => {
 
 describe('kitchen grouping', () => {
   const monday = '2026-09-28'
-  it('buckets urgent, event, this week and next week', () => {
+  it('buckets urgent, left-over, event, this week and next week', () => {
     expect(bucketOf({ order_type: 'urgent', parent_order_id: null, production_week: null }, monday)).toBe(0)
     expect(bucketOf({ order_type: 'weekly', parent_order_id: 'x', production_week: monday }, monday)).toBe(0)
-    expect(bucketOf({ order_type: 'event', parent_order_id: null, production_week: null }, monday)).toBe(1)
-    expect(bucketOf({ order_type: 'weekly', parent_order_id: null, production_week: monday }, monday)).toBe(2)
-    expect(bucketOf({ order_type: 'weekly', parent_order_id: null, production_week: '2026-10-05' }, monday)).toBe(3)
+    expect(bucketOf({ order_type: 'event', parent_order_id: null, production_week: null }, monday)).toBe(2)
+    expect(bucketOf({ order_type: 'weekly', parent_order_id: null, production_week: monday }, monday)).toBe(3)
+    expect(bucketOf({ order_type: 'weekly', parent_order_id: null, production_week: '2026-10-05' }, monday)).toBe(4)
+    expect(bucketOf({ order_type: 'weekly', parent_order_id: null, production_week: '2026-06-01' }, monday)).toBe(1)
   })
   it('groups by bucket then store and tallies quantities', () => {
     const groups = groupOrders([
@@ -82,7 +83,7 @@ describe('kitchen grouping', () => {
       order('3', 'B', [line('z', 'pending', { item_name_snapshot: 'Item x' })]),
       order('4', 'C', [line('u', 'pending')], { order_type: 'urgent' }),
     ], monday)
-    expect(groups.map(g => g.key)).toEqual(['0|C', '2|A', '2|B'])
+    expect(groups.map(g => g.key)).toEqual(['0|C', '3|A', '3|B'])
     expect(groups[2].orders).toHaveLength(2)
     expect(groups[2].tally.get('Item x')?.qty).toBe(4)
   })

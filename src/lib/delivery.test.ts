@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildStops, deliveryNotesDocument, plannedDate, shipLabelLines, totalsByUnit, type Stop } from './delivery'
+import { buildStops, deliveryDays, deliveryNotesDocument, plannedDate, shipLabelLines, totalsByUnit, type Stop } from './delivery'
 import type { CatalogItem, DispatchStatus, OrderWithLines } from './types'
 
 const line = (id: string, order: string, status: DispatchStatus, extra: Partial<OrderWithLines['items'][number]> = {}) => ({
@@ -41,6 +41,19 @@ describe('buildStops', () => {
     expect(stops[1].packed).toBeNull()
     const all = buildStops([orders[0]], [loc('NEO')])
     expect(all[0].packed).toEqual({ at: '2026-11-26T09:00:00Z', by: 'Dani' })
+  })
+})
+
+describe('weeks never share a stop', () => {
+  const old = order('o9', 3, 'NEO', [line('a', 'o9', 'ready')], { production_week: '2026-06-01' })
+  const now = order('o10', 40, 'NEO', [line('b', 'o10', 'pending')], { production_week: '2026-11-30' })
+  const stops = buildStops([now, old], [loc('NEO')])
+  it('one stop per store and delivery day, oldest day first', () => {
+    expect(stops.map(s => [s.date, s.nos])).toEqual([['2026-06-04', [3]], ['2026-12-03', [40]]])
+  })
+  it('defaults to the next day with work, not an old leftover', () => {
+    expect(deliveryDays(stops, '2026-11-28')).toEqual({ days: ['2026-06-04', '2026-12-03'], initial: '2026-12-03' })
+    expect(deliveryDays(stops, '2026-12-10').initial).toBe('2026-12-03')
   })
 })
 
