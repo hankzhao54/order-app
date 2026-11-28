@@ -26,6 +26,7 @@ export type OrderWithLines = Pick<
   Tables<'orders'>,
   | 'id' | 'location_id' | 'order_type' | 'status' | 'created_at' | 'submitted_at' | 'completed_at'
   | 'parent_order_id' | 'production_week' | 'event_name' | 'event_date' | 'note'
+  | 'no' | 'packed_at' | 'packed_by_name' | 'delivered_at' | 'received_by'
 > & {
   location: { name_en: string } | null
   items: OrderLine[]

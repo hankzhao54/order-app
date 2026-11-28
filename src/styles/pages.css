@@ -371,3 +371,24 @@
   .recipe-top, .scale, .rcard-actions { display: none !important; }
   .recipe-hero { max-height: 6cm; }
 }
+
+/* ---- delivery (stop cards, the noodle-factory way) ---- */
+.stop-head { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; }
+.stop-who { min-width: 0; }
+.stop-no { font-size: 13px; color: var(--text-2); background: var(--surface-2); border-radius: 6px; padding: 1px 6px; }
+.stop-addr { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 3px; }
+.stop-addr span { display: inline-flex; align-items: center; gap: 4px; }
+.stop-note { margin-top: 4px; color: var(--warn); }
+.stop-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 10px 0 8px; }
+.stop.is-packed { border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); }
+.packed-bar { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 6px 6px 6px 10px; border-radius: 10px;
+  background: var(--ok-soft); color: var(--ok); font-size: 13px; font-weight: 600; }
+.pad-x { padding: 6px 0 0; }
+.deliver-list { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.deliver-row { display: flex; align-items: baseline; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--border); }
+.deliver-row:first-child { border-top: 0; }
+.deliver-row b { font-size: 16px; }
+.note-warn { padding: 8px 10px; border-radius: 10px; }
+.check-row { display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; }
+.check-row input { width: 18px; height: 18px; accent-color: var(--accent); }
+.ellipsis { display: inline-block; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }

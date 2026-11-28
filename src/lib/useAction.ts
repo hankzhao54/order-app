@@ -36,6 +36,7 @@ export const QK = {
   categories: ['categories'] as const,
   catalog: ['catalog'] as const,
   cutoff: ['cutoff'] as const,
+  company: ['company'] as const,
   orders: ['orders'] as const,
   buy: ['buy'] as const,
   stock: ['stock'] as const,

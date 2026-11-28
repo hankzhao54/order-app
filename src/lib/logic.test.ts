@@ -17,6 +17,7 @@ const line = (id: string, status: DispatchStatus, extra: Partial<OrderWithLines[
 const order = (id: string, loc: string, items: OrderWithLines['items'], extra: Partial<OrderWithLines> = {}): OrderWithLines => ({
   id, location_id: loc, order_type: 'weekly', status: 'submitted', created_at: '2026-09-28T08:00:00Z', submitted_at: null,
   completed_at: null, parent_order_id: null, production_week: '2026-09-28', event_name: null, event_date: null, note: null,
+  no: 1, packed_at: null, packed_by_name: null, delivered_at: null, received_by: null,
   location: { name_en: loc }, items, ...extra,
 })
 

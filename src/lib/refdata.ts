@@ -9,3 +9,4 @@ export const useLocations = () => useQuery({ queryKey: [...QK.locations, 'active
 export const useCategories = () => useQuery({ queryKey: [...QK.categories, 'active'], queryFn: () => api.listCategories(), staleTime: LONG })
 export const useCatalog = () => useQuery({ queryKey: [...QK.catalog, 'active'], queryFn: () => api.listCatalog(), staleTime: LONG })
 export const useCutoff = () => useQuery({ queryKey: QK.cutoff, queryFn: api.getCutoff, staleTime: LONG })
+export const useCompanyInfo = () => useQuery({ queryKey: QK.company, queryFn: api.getCompanyInfo, staleTime: LONG })

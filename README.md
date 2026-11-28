@@ -30,8 +30,11 @@ The schema is unchanged from v1 — v2 only **adds** migration `007_v2_rpcs.sql`
 5. Optional: run `supabase/tests/recipes_merge_tests.sql` — prints `ALL RECIPE MERGE TESTS PASSED`.
 6. Redeploy the `admin-create-user` Edge Function (it now accepts `bar_staff`, `chef`, `kitchen_staff`):
    `npx supabase functions deploy admin-create-user --project-ref fuqkjwfbwtnkukxoytfj`
+7. Run `supabase/migrations/010_delivery_notes.sql` (safe to re-run), optionally `supabase/tests/delivery_tests.sql`
+   (prints `ALL DELIVERY TESTS PASSED`). Then fill in **Settings → Delivery notes** (company name, address, tax
+   number…), each store's address under **Locations → Delivery**, and allergens / storage per product in **Catalog**.
 
-Fresh database from zero: `supabase/schema.sql`, then `supabase/migrations/001…009` in order.
+Fresh database from zero: `supabase/schema.sql`, then `supabase/migrations/001…010` in order.
 (`supabase/legacy/` holds the original v1 bootstrap scripts, for reference only.)
 
 ### What 007 adds
@@ -67,6 +70,19 @@ Every multi-step write is one transactional, role-checked RPC — the browser ne
 3. After a few quiet weeks: `drop view public.recipes, public.recipe_versions, public.categories;`
    and archive the old repo. The storage bucket `recipe-images` stays in use.
 
+### Delivery (010, the noodle-factory way)
+Weekly ordering is unchanged (delivery day set in Settings, Thursday by default). The **Delivery** page shows one
+card per store with its order numbers (`#123`), address, contact and standing delivery note:
+- **Packed** — marks who packed the store's orders and when (undo possible).
+- **Delivery note** — A4, always Hungarian: company header, store, products with allergens and storage, quantities
+  in bold with totals, signature lines, no prices. All of a store's orders that week go on one note (`#12 + #15`).
+  Lines still in the kitchen are left off (you are warned); unavailable lines are listed as *Nem szállítható*.
+- **Label** — Brother QL-810W, 62 mm continuous roll: store, numbers, day, each product and total. Phones get
+  label images via the share sheet (AirPrint); computers get a label-sized PDF. Long lists make a longer label.
+- **Delivered** — books the lines straight into the store's stock (`deliver_items`). The signed paper note is the
+  record: stores no longer confirm receipt in the app (Receiving is gone from their menu). Lines that are not
+  ready stay open for a later delivery.
+
 ## Structure
 ```
 src/
@@ -80,11 +96,11 @@ src/
 ## Roles
 | Role | Can use |
 |---|---|
-| restaurant_orderer | Order, Buy list (requests), Receiving, History, Recipes (view) |
+| restaurant_orderer | Order, Buy list (requests), History, Recipes (view) |
 | store_manager | + Inventory, Catalog (no prices) |
 | bar_staff | Inventory |
-| driver | Dispatch, Buy list (buying), History (all stores) |
-| kitchen_manager | Recipes (full), Kitchen, Dispatch, Labels, Inventory (all sites), Receiving, Reports, Order for any store |
+| driver | Delivery, Buy list (buying), History (all stores) |
+| kitchen_manager | Recipes (full), Kitchen, Delivery, Labels, Inventory (all sites), Receiving (returns), Reports, Order for any store |
 | chef | Recipes (view + create/edit) |
 | kitchen_staff | Recipes (view only) |
 | admin | everything + Dashboard, Catalog prices, Suppliers, Locations, Users, Audit log, Settings |
