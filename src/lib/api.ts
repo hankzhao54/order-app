@@ -2,6 +2,7 @@ import { supabase } from './supabase'
 import type { Database, Json } from './database.types'
 import { DEFAULT_CUTOFF } from './dates'
 import type { Recipe, RecipeCategory } from './recipes'
+import { DEFAULT_DELIVERY_WEEKDAY, type CompanyInfo } from './delivery'
 import type {
   BuyTask, CatalogItem, Category, CutoffConfig, Location, OrderStatus, OrderType, OrderWithLines, Supplier,
 } from './types'
@@ -77,6 +78,19 @@ export async function saveCutoff(cfg: CutoffConfig) {
   fail(error)
 }
 
+const COMPANY_KEY = 'company_info'
+export async function getCompanyInfo(): Promise<CompanyInfo> {
+  const { data, error } = await supabase.from('app_settings').select('value').eq('key', COMPANY_KEY).maybeSingle()
+  fail(error)
+  return { delivery_weekday: DEFAULT_DELIVERY_WEEKDAY, ...((data?.value as Partial<CompanyInfo> | null) ?? {}) }
+}
+
+export async function saveCompanyInfo(info: CompanyInfo) {
+  const { error } = await supabase.from('app_settings')
+    .upsert({ key: COMPANY_KEY, value: info as unknown as Json, updated_at: new Date().toISOString() })
+  fail(error)
+}
+
 // ---- favorites & templates --------------------------------------------------
 
 export async function listFavorites(userId: string): Promise<string[]> {
@@ -123,8 +137,8 @@ export async function deleteTemplate(id: string) {
 
 // ---- orders -----------------------------------------------------------------
 
-const ORDER_SELECT = `id, location_id, order_type, status, created_at, submitted_at, completed_at, parent_order_id,
-  production_week, event_name, event_date, note,
+const ORDER_SELECT = `id, no, location_id, order_type, status, created_at, submitted_at, completed_at, parent_order_id,
+  production_week, event_name, event_date, note, packed_at, packed_by_name, delivered_at, received_by,
   location:locations(name_en),
   items:order_items(id, order_id, catalog_item_id, item_name_snapshot, unit_snapshot, quantity, fulfillment_type,
                     dispatch_status, fulfilled_qty, unavail_reason, dispatched_at)`
@@ -228,6 +242,10 @@ export async function centralAvailable(): Promise<Record<string, number>> {
 
 export const dispatchItems = (ids: string[]) => rpc('dispatch_items', { p_item_ids: ids })
 export const receiveItems = (ids: string[]) => rpc('receive_items', { p_item_ids: ids })
+/** Delivered per the paper note: dispatch (if needed) + book into the store's stock, in one step. */
+export const deliverItems = (ids: string[], receivedBy?: string) =>
+  rpc('deliver_items', { p_item_ids: ids, p_received_by: receivedBy?.trim() || undefined })
+export const setOrdersPacked = (orderIds: string[], packed: boolean) => rpc('set_orders_packed', { p_order_ids: orderIds, p_packed: packed })
 
 export interface IncomingLine {
   id: string; catalog_item_id: string | null; item_name_snapshot: string; unit_snapshot: string | null

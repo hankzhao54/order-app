@@ -52,7 +52,7 @@ export function MyOrders({ locationId, onTopUp }: { locationId: string; onTopUp:
               {isOpen ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
               <div className="grow">
                 <div className="row wrap gap-1">
-                  <b>{fmtDate(o.created_at)}</b>
+                  <b>{fmtDate(o.created_at)}</b>{o.no != null && <span className="stop-no mono">#{o.no}</span>}
                   <Badge tone={TYPE_TONE[o.order_type]}>{t(`type.${o.order_type}` as MessageKey)}</Badge>
                   {o.parent_order_id && <Badge tone="accent">{t('mine.topUp')}</Badge>}
                   <Badge tone={ORDER_TONE[o.status]}>{t(`ostatus.${o.status}` as MessageKey)}</Badge>

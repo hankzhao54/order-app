@@ -1,25 +1,37 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Archive, Check, Printer, Truck, X } from 'lucide-react'
+import { Archive, Check, FileText, MapPin, PackageCheck, Phone, Tag, Truck, Undo2, X } from 'lucide-react'
 import * as api from '@/lib/api'
 import { useAuth } from '@/lib/auth'
-import { useI18n, type TFn } from '@/lib/i18n'
+import { useI18n } from '@/lib/i18n'
 import type { MessageKey } from '@/lib/i18n/en'
 import { useLiveQueries } from '@/lib/query'
 import { QK, useAction } from '@/lib/useAction'
-import { countLines, isOutTheDoor, isReadyToDispatch, isWeekCloseTerminal, LINE_TONE } from '@/lib/status'
-import { fmtDate, num, qtyUnit } from '@/lib/format'
+import { useCatalog, useCompanyInfo, useLocations } from '@/lib/refdata'
+import { useRecipes } from '@/features/recipes/hooks'
+import { isWeekCloseTerminal, LINE_TONE } from '@/lib/status'
+import { fmtDate, fmtDateTime, num } from '@/lib/format'
+import {
+  buildStops, huDate, isDeliverable, isShippable, isWaiting, noLabel, printDeliveryNotes, shipLabelLines, shipQty, storeName,
+  type NoteContext, type Stop,
+} from '@/lib/delivery'
+import { printLabels } from '@/lib/labelPrint'
 import { useFeedback } from '@/ui/feedback'
-import { Badge, Button, Card, Empty, PageHeader, Segmented, Skeleton } from '@/ui/primitives'
-import type { OrderLine, OrderWithLines } from '@/lib/types'
+import { Sheet } from '@/ui/Sheet'
+import { Badge, Button, Card, Empty, Field, Input, PageHeader, Segmented, Skeleton } from '@/ui/primitives'
+import type { OrderLine } from '@/lib/types'
 
-interface StoreBucket { locationId: string; name: string; lines: (OrderLine & { orderType: OrderWithLines['order_type'] })[] }
-
+/**
+ * Delivery, the noodle-factory way: one card per store, "Packed" mark, a printed delivery note
+ * (A4, Hungarian) and a shipping label. "Delivered" books everything into the store's stock —
+ * the signed paper note is the record, stores do not confirm in the app.
+ */
 export default function DispatchPage() {
   const { t } = useI18n()
   const { can } = useAuth()
   const fb = useFeedback()
-  const [view, setView] = useState<'active' | 'sent'>('active')
+  const [view, setView] = useState<'active' | 'done'>('active')
+  const [delivering, setDelivering] = useState<Stop | null>(null)
   const key = [...QK.orders, 'dispatch']
   const q = useQuery({
     queryKey: key,
@@ -27,23 +39,50 @@ export default function DispatchPage() {
   })
   useLiveQueries(['orders', 'order_items'], [QK.orders])
   const { run, isBusy } = useAction([QK.orders, QK.central, QK.buy])
+  const locations = useLocations()
+  const catalog = useCatalog()
+  const company = useCompanyInfo()
+  const recipes = useRecipes()
 
-  const orders = q.data ?? []
-  const stores = useMemo(() => {
-    const m = new Map<string, StoreBucket>()
-    for (const o of orders) for (const it of o.items) {
-      if (!m.has(o.location_id)) m.set(o.location_id, { locationId: o.location_id, name: o.location?.name_en || '—', lines: [] })
-      m.get(o.location_id)!.lines.push({ ...it, orderType: o.order_type })
-    }
-    return [...m.values()].sort((a, b) => a.name.localeCompare(b.name))
-  }, [orders])
-  const unfinished = orders.reduce((n, o) => n + o.items.filter(i => !isWeekCloseTerminal(i.dispatch_status)).length, 0)
+  const stops = useMemo(
+    () => buildStops(q.data ?? [], locations.data ?? [], company.data?.delivery_weekday),
+    [q.data, locations.data, company.data?.delivery_weekday],
+  )
+  const ctx: NoteContext = useMemo(() => {
+    const cat = new Map((catalog.data ?? []).map(c => [c.id, c]))
+    const rec = new Map((recipes.data ?? []).map(r => [r.id, r.allergens ?? []]))
+    const recipeAllergens = new Map<string, string[]>()
+    for (const c of catalog.data ?? []) if (c.recipe_ref && rec.get(c.recipe_ref)?.length) recipeAllergens.set(c.id, rec.get(c.recipe_ref)!)
+    return { company: company.data ?? {}, catalog: cat, recipeAllergens }
+  }, [catalog.data, recipes.data, company.data])
+
+  const visible = stops.filter(s => view === 'active'
+    ? s.lines.some(l => l.dispatch_status !== 'received')
+    : s.lines.some(l => l.dispatch_status === 'received'))
+  const unfinished = stops.reduce((n, s) => n + s.lines.filter(l => !isWeekCloseTerminal(l.dispatch_status)).length, 0)
+  const packedN = stops.filter(s => s.packed).length
+  const doneN = stops.filter(s => !s.lines.some(l => l.dispatch_status !== 'received' && l.dispatch_status !== 'unavailable')).length
+  const days = [...new Set(stops.map(s => s.date))].sort()
 
   async function closeWeek() {
+    const orders = q.data ?? []
     if (unfinished > 0) { fb.toast(t('dispatch.closeBlocked', { n: unfinished }), 'bad'); return }
     if (!orders.length) { fb.toast(t('dispatch.nothingToClose')); return }
     if (!await fb.confirm({ title: t('dispatch.closeTitle', { n: orders.length }), body: t('dispatch.closeBody') })) return
     await run(() => api.setOrdersStatus(orders.map(o => o.id), 'archive'), { id: 'close', success: t('dispatch.closed', { n: orders.length }) })
+  }
+
+  async function printNotes(list: Stop[]) {
+    if (!list.length) return
+    const waiting = list.reduce((n, s) => n + s.lines.filter(isWaiting).length, 0)
+    if (waiting > 0 && !await fb.confirm({ title: t('deliv.waitingTitle', { n: waiting }), body: t('deliv.waitingBody'), confirm: t('deliv.printAnyway') })) return
+    if (!printDeliveryNotes(list, ctx)) fb.toast(t('deliv.popupBlocked'), 'bad')
+  }
+  async function printShipLabels(list: Stop[]) {
+    const withGoods = list.filter(s => s.lines.some(isShippable))
+    if (!withGoods.length) { fb.toast(t('deliv.nothingShippable')); return }
+    try { await printLabels(withGoods.map(s => shipLabelLines(s, ctx.catalog)), list.length === 1 ? `ship-${list[0].nos.join('-')}` : 'ship') }
+    catch (e) { if ((e as Error)?.name !== 'AbortError') fb.error(e) }
   }
   async function none(line: OrderLine) {
     const reason = await fb.prompt({
@@ -59,8 +98,15 @@ export default function DispatchPage() {
     <div className="page">
       <PageHeader
         title={t('dispatch.title')}
+        subtitle={stops.length ? <>
+          {days.map(d => huDateLocal(d)).join(' · ')} · {t('deliv.summary', { stores: stops.length, packed: packedN, done: doneN })}
+        </> : undefined}
         actions={<>
-          <Segmented value={view} onChange={setView} options={[{ value: 'active', label: t('dispatch.active') }, { value: 'sent', label: t('dispatch.sent') }]} />
+          <Segmented value={view} onChange={setView} options={[{ value: 'active', label: t('dispatch.active') }, { value: 'done', label: t('deliv.delivered') }]} />
+          {stops.length > 0 && <>
+            <Button variant="ghost" icon={<FileText size={16} />} onClick={() => printNotes(stops.filter(s => s.lines.some(isShippable)))}>{t('deliv.allNotes')}</Button>
+            <Button variant="ghost" icon={<Tag size={16} />} onClick={() => printShipLabels(stops)}>{t('deliv.allLabels')}</Button>
+          </>}
           {can('dispatch.bulk') && (
             <Button icon={<Archive size={16} />} loading={isBusy('close')} onClick={closeWeek} title={unfinished ? t('dispatch.closeBlocked', { n: unfinished }) : undefined}>
               {t('dispatch.closeWeek')}{unfinished > 0 ? ` (${unfinished})` : ''}
@@ -69,102 +115,175 @@ export default function DispatchPage() {
         </>}
       />
 
-      {q.isPending ? <Skeleton variant="cards" rows={3} /> : !stores.length ? (
-        <Empty icon={<Truck size={36} />} title={t('dispatch.empty')}>{t('dispatch.emptyHint')}</Empty>
+      {q.isPending ? <Skeleton variant="cards" rows={3} /> : !visible.length ? (
+        <Empty icon={<Truck size={36} />} title={view === 'active' ? t('dispatch.empty') : t('deliv.noneDelivered')}>{view === 'active' ? t('dispatch.emptyHint') : null}</Empty>
       ) : (
         <div className="stack">
-          {stores.map(s => {
-            const c = countLines(s.lines)
-            const readyIds = s.lines.filter(l => isReadyToDispatch(l.dispatch_status)).map(l => l.id)
-            const visible = s.lines
-              .filter(l => view === 'sent' ? isOutTheDoor(l.dispatch_status) : !isOutTheDoor(l.dispatch_status))
-              .sort((a, b) => rank(a) - rank(b) || a.item_name_snapshot.localeCompare(b.item_name_snapshot))
-            if (!visible.length && view === 'sent') return null
-            return (
-              <Card key={s.locationId} className="store-card">
-                <div className="group-head wrap">
-                  <b className="store-name">{s.name}</b>
-                  <span className="counts">
-                    {c.ready + c.short > 0 && <Badge tone="ok">{t('dispatch.nReady', { n: c.ready + c.short })}</Badge>}
-                    {c.pending > 0 && <Badge>{t('dispatch.nKitchen', { n: c.pending })}</Badge>}
-                    {c.procuring > 0 && <Badge tone="buy">{t('dispatch.nBuyer', { n: c.procuring })}</Badge>}
-                    {c.unavailable > 0 && <Badge tone="bad">{t('dispatch.nNone', { n: c.unavailable })}</Badge>}
-                    {c.dispatched + c.received > 0 && <Badge tone="info">{t('dispatch.nSent', { n: c.dispatched + c.received })}</Badge>}
-                  </span>
-                  <span className="grow" />
-                  <Button size="sm" variant="ghost" icon={<Printer size={16} />} onClick={() => printSlip(t, s)}>{t('dispatch.slip')}</Button>
-                  {view === 'active' && (
-                    <Button size="sm" variant="primary" icon={<Truck size={16} />} disabled={!readyIds.length} loading={isBusy(s.locationId)}
-                      onClick={() => run(() => api.dispatchItems(readyIds), { id: s.locationId, success: t('dispatch.sentToast', { n: readyIds.length, store: s.name }) })}>
-                      {t('dispatch.sendAll', { n: readyIds.length })}
-                    </Button>
-                  )}
-                </div>
-                {!visible.length ? <p className="muted small pad">{t('dispatch.allSent')}</p> : visible.map(l => {
-                  const isBuy = l.fulfillment_type === 'purchase'
-                  const busy = isBusy(l.id)
-                  return (
-                    <div key={l.id} className={`dline st-${l.dispatch_status}`}>
-                      <div className="grow">
-                        <div className="dline-name">{l.item_name_snapshot}{isBuy && <span className="muted"> · 🛒</span>}</div>
-                        <div className="muted small mono">
-                          {l.dispatch_status === 'short' ? `${num(l.fulfilled_qty)} / ${qtyUnit(l.quantity, l.unit_snapshot)}` : qtyUnit(l.quantity, l.unit_snapshot)}
-                          {l.unavail_reason && ` · ${l.unavail_reason}`}
-                        </div>
-                      </div>
-                      <div className="row gap-1 wrap end">
-                        {isReadyToDispatch(l.dispatch_status) ? (
-                          <Button size="sm" variant="primary" icon={<Truck size={16} />} loading={busy} onClick={() => run(() => api.dispatchItems([l.id]), { id: l.id })}>{t('dispatch.send')}</Button>
-                        ) : l.dispatch_status === 'pending' && isBuy ? (
-                          <>
-                            <Button size="sm" variant="ok" icon={<Check size={16} />} loading={busy} onClick={() => run(() => api.markBought(l.id), { id: l.id })}>{t('buy.bought')}</Button>
-                            <Button size="sm" variant="ghost" className="text-bad" icon={<X size={16} />} onClick={() => none(l)}>{t('kitchen.none')}</Button>
-                          </>
-                        ) : l.dispatch_status === 'procuring' ? (
-                          <>
-                            <Badge tone="buy">{t('lstatus.procuring')}</Badge>
-                            <Button size="sm" variant="ok" icon={<Check size={16} />} loading={busy} onClick={() => run(() => api.markBought(l.id), { id: l.id })}>{t('buy.bought')}</Button>
-                          </>
-                        ) : (
-                          <Badge tone={LINE_TONE[l.dispatch_status]}>{l.dispatch_status === 'pending' ? t('dispatch.inKitchen') : t(`lstatus.${l.dispatch_status}` as MessageKey)}</Badge>
-                        )}
-                      </div>
-                    </div>
-                  )
-                })}
-              </Card>
-            )
-          })}
+          {visible.map(s => (
+            <StopCard key={s.location.id} stop={s} view={view} busy={isBusy}
+              onPacked={p => run(() => api.setOrdersPacked(s.orders.filter(o => !o.delivered_at || s.lines.some(l => l.order_id === o.id && l.dispatch_status !== 'received')).map(o => o.id), p),
+                { id: 'pack' + s.location.id, success: p ? t('deliv.packedToast', { store: storeName(s.location) }) : undefined })}
+              onNote={() => printNotes([s])}
+              onLabel={() => printShipLabels([s])}
+              onDeliver={() => setDelivering(s)}
+              onBought={l => run(() => api.markBought(l.id), { id: l.id })}
+              onNone={none}
+            />
+          ))}
         </div>
       )}
+
+      <DeliverSheet stop={delivering} onClose={() => setDelivering(null)}
+        onDone={async (stop, name, print) => {
+          const ids = stop.lines.filter(isDeliverable).map(l => l.id)
+          const ok = await run(() => api.deliverItems(ids, name), { id: 'deliver', success: t('deliv.deliveredToast', { n: ids.length, store: storeName(stop.location) }) })
+          if (ok !== undefined) {
+            setDelivering(null)
+            if (print) printDeliveryNotes([{ ...stop, delivered: { at: new Date().toISOString(), by: name || null } }], ctx)
+          }
+        }}
+        busy={isBusy('deliver')} />
     </div>
   )
 }
 
-const RANK: Record<string, number> = { ready: 0, short: 0, pending: 1, procuring: 2, unavailable: 3, dispatched: 4, received: 5 }
+const huDateLocal = (d: string) => fmtDate(d)
+
+const RANK: Record<string, number> = { ready: 0, short: 0, dispatched: 1, pending: 2, procuring: 3, unavailable: 4, received: 5 }
 const rank = (l: OrderLine) => RANK[l.dispatch_status] ?? 9
 
-function esc(v: unknown) {
-  return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!))
+function StopCard({ stop: s, view, busy, onPacked, onNote, onLabel, onDeliver, onBought, onNone }: {
+  stop: Stop; view: 'active' | 'done'; busy: (id: string) => boolean
+  onPacked: (p: boolean) => void; onNote: () => void; onLabel: () => void; onDeliver: () => void
+  onBought: (l: OrderLine) => void; onNone: (l: OrderLine) => void
+}) {
+  const { t } = useI18n()
+  const deliverable = s.lines.filter(isDeliverable)
+  const waiting = s.lines.filter(isWaiting).length
+  const missing = s.lines.filter(l => l.dispatch_status === 'unavailable').length
+  const lines = s.lines
+    .filter(l => view === 'done' ? l.dispatch_status === 'received' : l.dispatch_status !== 'received')
+    .sort((a, b) => rank(a) - rank(b) || a.item_name_snapshot.localeCompare(b.item_name_snapshot))
+  const loc = s.location
+  const open = deliverable.length > 0 || waiting > 0
+  return (
+    <Card className={`store-card stop${s.packed && open ? ' is-packed' : ''}`}>
+      <div className="stop-head">
+        <div className="grow stop-who">
+          <div className="row gap-1 wrap">
+            <b className="store-name">{storeName(loc)}</b>
+            {s.nos.length > 0 && <span className="stop-no mono">{noLabel(s.nos)}</span>}
+          </div>
+          {(loc.address || loc.phone || loc.contact_person) && (
+            <div className="muted small stop-addr">
+              {loc.address && <span><MapPin size={13} /> {loc.address}</span>}
+              {(loc.contact_person || loc.phone) && <span><Phone size={13} /> {[loc.contact_person, loc.phone].filter(Boolean).join(' · ')}</span>}
+            </div>
+          )}
+          {loc.delivery_notes && <div className="small stop-note">{loc.delivery_notes}</div>}
+        </div>
+        <div className="counts">
+          {deliverable.length > 0 && <Badge tone="ok">{t('dispatch.nReady', { n: deliverable.length })}</Badge>}
+          {waiting > 0 && <Badge>{t('deliv.nWaiting', { n: waiting })}</Badge>}
+          {missing > 0 && <Badge tone="bad">{t('dispatch.nNone', { n: missing })}</Badge>}
+          {s.delivered && !open && <Badge tone="info">{t('deliv.deliveredAt', { time: fmtDateTime(s.delivered.at) })}</Badge>}
+        </div>
+      </div>
+
+      {s.packed && open && (
+        <div className="packed-bar">
+          <PackageCheck size={16} />
+          <span className="grow">{t('deliv.packedBy', { time: fmtDateTime(s.packed.at), name: s.packed.by || '—' })}</span>
+          <Button size="sm" variant="ghost" icon={<Undo2 size={14} />} loading={busy('pack' + loc.id)} onClick={() => onPacked(false)}>{t('deliv.undo')}</Button>
+        </div>
+      )}
+      {s.delivered?.by && !open && <div className="muted small pad-x">{t('deliv.signedBy', { name: s.delivered.by })}</div>}
+
+      <div className="stop-actions">
+        <Button size="sm" variant="ghost" icon={<FileText size={16} />} onClick={onNote} disabled={!s.lines.some(isShippable)}>{t('deliv.note')}</Button>
+        <Button size="sm" variant="ghost" icon={<Tag size={16} />} onClick={onLabel} disabled={!s.lines.some(isShippable)}>{t('deliv.label')}</Button>
+        <span className="grow" />
+        {view === 'active' && open && !s.packed && (
+          <Button size="sm" icon={<PackageCheck size={16} />} loading={busy('pack' + loc.id)} onClick={() => onPacked(true)}>{t('deliv.packed')}</Button>
+        )}
+        {view === 'active' && (
+          <Button size="sm" variant="primary" icon={<Truck size={16} />} disabled={!deliverable.length} onClick={onDeliver}>
+            {t('deliv.deliver', { n: deliverable.length })}
+          </Button>
+        )}
+      </div>
+
+      {!lines.length ? <p className="muted small pad">{t('dispatch.allSent')}</p> : lines.map(l => {
+        const isBuy = l.fulfillment_type === 'purchase'
+        const b = busy(l.id)
+        return (
+          <div key={l.id} className={`dline st-${l.dispatch_status}`}>
+            <div className="grow">
+              <div className="dline-name">{l.item_name_snapshot}{isBuy && <span className="muted"> · 🛒</span>}</div>
+              <div className="muted small mono">
+                {l.dispatch_status === 'short' ? `${num(l.fulfilled_qty)} / ${num(l.quantity)}` : num(isShippable(l) ? shipQty(l) : l.quantity)} {l.unit_snapshot}
+                {l.unavail_reason && ` · ${l.unavail_reason}`}
+              </div>
+            </div>
+            <div className="row gap-1 wrap end">
+              {l.dispatch_status === 'pending' && isBuy ? (
+                <>
+                  <Button size="sm" variant="ok" icon={<Check size={16} />} loading={b} onClick={() => onBought(l)}>{t('buy.bought')}</Button>
+                  <Button size="sm" variant="ghost" className="text-bad" icon={<X size={16} />} onClick={() => onNone(l)}>{t('kitchen.none')}</Button>
+                </>
+              ) : l.dispatch_status === 'procuring' ? (
+                <>
+                  <Badge tone="buy">{t('lstatus.procuring')}</Badge>
+                  <Button size="sm" variant="ok" icon={<Check size={16} />} loading={b} onClick={() => onBought(l)}>{t('buy.bought')}</Button>
+                </>
+              ) : (
+                <Badge tone={LINE_TONE[l.dispatch_status]}>{l.dispatch_status === 'pending' ? t('dispatch.inKitchen') : t(`lstatus.${l.dispatch_status}` as MessageKey)}</Badge>
+              )}
+            </div>
+          </div>
+        )
+      })}
+    </Card>
+  )
 }
 
-/** Printable delivery slip with tick boxes and a signature line. All values are escaped. */
-function printSlip(t: TFn, s: StoreBucket) {
-  const lines = s.lines.filter(l => l.dispatch_status !== 'unavailable' && l.dispatch_status !== 'received')
-  const rows = lines.map(l => {
-    const qty = l.dispatch_status === 'short' ? `${num(l.fulfilled_qty)} / ${num(l.quantity)}` : num(l.quantity)
-    return `<tr><td class="chk">☐</td><td>${esc(l.item_name_snapshot)}${l.fulfillment_type === 'purchase' ? ' 🛒' : ''}</td><td class="q">${esc(qty)} ${esc(l.unit_snapshot || '')}</td></tr>`
-  }).join('')
-  const w = window.open('', '_blank', 'width=460,height=680')
-  if (!w) return
-  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(t('dispatch.slipTitle', { store: s.name }))}</title>
-    <style>body{font:15px system-ui,Arial,sans-serif;padding:24px;color:#111}h1{font-size:20px;margin:0 0 4px}.sub{color:#666;font-size:13px;margin-bottom:16px}
-    table{width:100%;border-collapse:collapse}td{padding:8px 6px;border-bottom:1px solid #ddd}.chk{width:28px;font-size:18px}.q{text-align:right;white-space:nowrap;font-weight:600}
-    .foot{margin-top:28px;font-size:13px;color:#444;display:flex;gap:24px}.foot span{flex:1;border-top:1px solid #999;padding-top:4px}</style></head><body>
-    <h1>${esc(t('dispatch.slipTitle', { store: s.name }))}</h1>
-    <div class="sub">${esc(fmtDate(new Date()))} · ${lines.length} ${esc(t('dispatch.slipItems'))}</div>
-    <table>${rows}</table>
-    <div class="foot"><span>${esc(t('dispatch.slipReceivedBy'))}</span><span>${esc(t('dispatch.slipSignature'))}</span></div>
-    <script>window.onload=function(){window.print()}</script></body></html>`)
-  w.document.close()
+function DeliverSheet({ stop, onClose, onDone, busy }: {
+  stop: Stop | null; onClose: () => void; busy: boolean
+  onDone: (s: Stop, receivedBy: string, print: boolean) => void
+}) {
+  const { t } = useI18n()
+  const [name, setName] = useState('')
+  const [print, setPrint] = useState(false)
+  if (!stop) return null
+  const lines = stop.lines.filter(isDeliverable)
+  const waiting = stop.lines.filter(isWaiting)
+  return (
+    <Sheet open onClose={onClose} title={t('deliv.sheetTitle', { store: storeName(stop.location) })}
+      footer={<>
+        <Button variant="ghost" onClick={onClose}>{t('common.cancel')}</Button>
+        <span className="grow" />
+        <Button variant="primary" size="lg" icon={<Truck size={18} />} loading={busy} disabled={!lines.length}
+          onClick={() => onDone(stop, name, print)}>{t('deliv.confirm', { n: lines.length })}</Button>
+      </>}>
+      <div className="stack">
+        <p className="muted small">{t('deliv.sheetHint', { date: huDate(stop.date) })}</p>
+        <div className="deliver-list">
+          {lines.map(l => (
+            <div key={l.id} className="deliver-row">
+              <span className="grow">{l.item_name_snapshot}</span>
+              <b className="mono">{num(shipQty(l))}</b> <span className="muted">{l.unit_snapshot}</span>
+            </div>
+          ))}
+        </div>
+        {waiting.length > 0 && <p className="note-warn small">{t('deliv.waitingStay', { n: waiting.length })}</p>}
+        <Field label={t('deliv.receivedBy')} hint={t('deliv.receivedByHint')}>
+          <Input value={name} onChange={e => setName(e.target.value)} placeholder={stop.location.contact_person ?? ''} autoComplete="off" />
+        </Field>
+        <label className="check-row">
+          <input type="checkbox" checked={print} onChange={e => setPrint(e.target.checked)} />
+          <span>{t('deliv.printAfter')}</span>
+        </label>
+      </div>
+    </Sheet>
+  )
 }

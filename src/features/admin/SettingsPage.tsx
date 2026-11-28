@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import * as api from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
-import { useCutoff } from '@/lib/refdata'
+import { useCompanyInfo, useCutoff } from '@/lib/refdata'
+import type { CompanyInfo } from '@/lib/delivery'
 import { QK } from '@/lib/useAction'
 import { productionWeek } from '@/lib/dates'
 import { fmtDate } from '@/lib/format'
@@ -53,6 +54,50 @@ export default function SettingsPage() {
         <p className="note note-info">{t('settings.preview', { week: fmtDate(productionWeek(cfg)) })}</p>
         <Button variant="primary" loading={busy} onClick={save}>{t('common.save')}</Button>
       </Card>
+      <CompanyCard />
     </div>
+  )
+}
+
+/** Sender block of the delivery notes + the delivery weekday. */
+function CompanyCard() {
+  const { t } = useI18n()
+  const fb = useFeedback()
+  const qc = useQueryClient()
+  const company = useCompanyInfo()
+  const [v, setV] = useState<CompanyInfo | null>(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { if (company.data && !v) setV(company.data) }, [company.data, v])
+  if (!v) return null
+  const dayName = (d: number) => new Intl.DateTimeFormat(undefined, { weekday: 'long' }).format(new Date(Date.UTC(2024, 0, d)))
+  const set = (k: keyof CompanyInfo) => (e: { target: { value: string } }) => setV({ ...v, [k]: e.target.value })
+  async function save() {
+    setBusy(true)
+    try {
+      await api.saveCompanyInfo(v!)
+      qc.invalidateQueries({ queryKey: QK.company })
+      api.logAudit('settings.company', 'company_info', v as unknown as Record<string, unknown>)
+      fb.ok(t('common.saved'))
+    } catch (e) { fb.error(e) } finally { setBusy(false) }
+  }
+  return (
+    <Card>
+      <h3 className="card-title">{t('settings.company')}</h3>
+      <p className="muted small">{t('settings.companyHint')}</p>
+      <div className="form-grid">
+        <Field label={t('settings.companyName')}><Input value={v.name ?? ''} onChange={set('name')} /></Field>
+        <Field label={t('settings.companyAddress')}><Input value={v.address ?? ''} onChange={set('address')} /></Field>
+        <Field label={t('settings.taxNo')}><Input value={v.tax_no ?? ''} onChange={set('tax_no')} /></Field>
+        <Field label={t('settings.regNo')}><Input value={v.reg_no ?? ''} onChange={set('reg_no')} /></Field>
+        <Field label={t('settings.phone')}><Input type="tel" value={v.phone ?? ''} onChange={set('phone')} /></Field>
+        <Field label={t('settings.email')}><Input type="email" value={v.email ?? ''} onChange={set('email')} /></Field>
+        <Field label={t('settings.deliveryDay')} hint={t('settings.deliveryDayHint')}>
+          <Select value={v.delivery_weekday ?? 4} onChange={e => setV({ ...v, delivery_weekday: Number(e.target.value) })}>
+            {[1, 2, 3, 4, 5, 6, 7].map(d => <option key={d} value={d}>{dayName(d)}</option>)}
+          </Select>
+        </Field>
+      </div>
+      <Button variant="primary" loading={busy} onClick={save}>{t('common.save')}</Button>
+    </Card>
   )
 }

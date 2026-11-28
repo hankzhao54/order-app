@@ -78,6 +78,8 @@ export type Database = {
           reorder_level: number | null
           vacuum_level: string | null
           recipe_ref: string | null
+          allergens: string[]
+          storage_info: string | null
         }
         Insert: {
           id?: string
@@ -102,6 +104,8 @@ export type Database = {
           reorder_level?: number | null
           vacuum_level?: string | null
           recipe_ref?: string | null
+          allergens?: string[]
+          storage_info?: string | null
         }
         Update: {
           id?: string
@@ -126,6 +130,8 @@ export type Database = {
           reorder_level?: number | null
           vacuum_level?: string | null
           recipe_ref?: string | null
+          allergens?: string[]
+          storage_info?: string | null
         }
         Relationships: [
           {
@@ -320,6 +326,10 @@ export type Database = {
           is_active: boolean
           created_at: string
           updated_at: string
+          address: string | null
+          contact_person: string | null
+          phone: string | null
+          delivery_notes: string | null
         }
         Insert: {
           id?: string
@@ -330,6 +340,10 @@ export type Database = {
           is_active?: boolean
           created_at?: string
           updated_at?: string
+          address?: string | null
+          contact_person?: string | null
+          phone?: string | null
+          delivery_notes?: string | null
         }
         Update: {
           id?: string
@@ -340,6 +354,10 @@ export type Database = {
           is_active?: boolean
           created_at?: string
           updated_at?: string
+          address?: string | null
+          contact_person?: string | null
+          phone?: string | null
+          delivery_notes?: string | null
         }
         Relationships: [
         ]
@@ -513,6 +531,12 @@ export type Database = {
           production_week: string | null
           event_name: string | null
           event_date: string | null
+          no: number
+          packed_at: string | null
+          packed_by: string | null
+          packed_by_name: string | null
+          delivered_at: string | null
+          received_by: string | null
         }
         Insert: {
           id?: string
@@ -530,6 +554,12 @@ export type Database = {
           production_week?: string | null
           event_name?: string | null
           event_date?: string | null
+          no?: never
+          packed_at?: string | null
+          packed_by?: string | null
+          packed_by_name?: string | null
+          delivered_at?: string | null
+          received_by?: string | null
         }
         Update: {
           id?: string
@@ -547,6 +577,12 @@ export type Database = {
           production_week?: string | null
           event_name?: string | null
           event_date?: string | null
+          no?: never
+          packed_at?: string | null
+          packed_by?: string | null
+          packed_by_name?: string | null
+          delivered_at?: string | null
+          received_by?: string | null
         }
         Relationships: [
           {
@@ -1203,6 +1239,13 @@ export type Database = {
         }
         Returns: Json
       }
+      deliver_items: {
+        Args: {
+          p_item_ids: string[]
+          p_received_by?: string
+        }
+        Returns: Json
+      }
       dispatch_items: {
         Args: {
           p_item_ids: string[]
@@ -1347,6 +1390,13 @@ export type Database = {
           p_note?: string
         }
         Returns: number
+      }
+      set_orders_packed: {
+        Args: {
+          p_order_ids: string[]
+          p_packed: boolean
+        }
+        Returns: Json
       }
       set_orders_status: {
         Args: {

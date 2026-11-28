@@ -69,7 +69,7 @@ export function OrderTicket({ order: o, stock, recipeFor = {}, onEditing }: {
               <Badge tone="accent">{o.event_name || t('type.event')}{o.event_date ? ` · ${fmtDate(o.event_date)}` : ''}</Badge>
             )}
           </div>
-          <div className="muted small">{fmtDateTime(o.created_at)}</div>
+          <div className="muted small">{o.no != null && <span className="mono">#{o.no} · </span>}{fmtDateTime(o.created_at)}</div>
         </div>
         <div className="progress-ring" title={`${handled}/${c.total}`}>
           <b>{handled}</b><span>/{c.total}</span>

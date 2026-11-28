@@ -12,7 +12,8 @@ import { Badge, Button, Card, Empty, Field, Input, PageHeader, Segmented, Select
 import { Sheet } from '@/ui/Sheet'
 import { BlurInput } from '@/ui/BlurInput'
 import { useRecipes } from '@/features/recipes/hooks'
-import { recipeName } from '@/lib/recipes'
+import { ALLERGENS, recipeName } from '@/lib/recipes'
+import type { MessageKey } from '@/lib/i18n/en'
 import type { CatalogItem, Category } from '@/lib/types'
 
 const ADMIN_KEYS = { items: [...QK.catalog, 'all'], cats: [...QK.categories, 'all'] }
@@ -90,7 +91,7 @@ type Draft = {
   name_en: string; name_hu: string; category_id: string; default_fulfillment: '' | 'make' | 'purchase'; order_unit: string
   stock_unit: string; unit_weight: string; weight_unit: string; batch_yield_qty: string; batch_yield_unit: string
   shelf_life_days: string; storage_location: string; reorder_level: string; vacuum_level: string; is_active: boolean
-  recipe_ref: string
+  recipe_ref: string; allergens: string[]; storage_info: string
 }
 
 const numOrNull = (s: string) => (s.trim() === '' ? null : Number(s.replace(',', '.')))
@@ -112,6 +113,7 @@ function ItemSheet({ item, cats, onClose }: { item: CatalogItem | null; cats: Ca
     reorder_level: item?.reorder_level != null ? String(item.reorder_level) : '', vacuum_level: item?.vacuum_level ?? '',
     is_active: item?.is_active ?? true,
     recipe_ref: item?.recipe_ref ?? '',
+    allergens: item?.allergens ?? [], storage_info: item?.storage_info ?? '',
   }))
   const set = (patch: Partial<Draft>) => setD(x => ({ ...x, ...patch }))
 
@@ -123,7 +125,7 @@ function ItemSheet({ item, cats, onClose }: { item: CatalogItem | null; cats: Ca
       unit_weight: numOrNull(d.unit_weight), weight_unit: d.weight_unit || null, batch_yield_qty: numOrNull(d.batch_yield_qty),
       batch_yield_unit: strOrNull(d.batch_yield_unit), shelf_life_days: numOrNull(d.shelf_life_days),
       storage_location: strOrNull(d.storage_location), reorder_level: numOrNull(d.reorder_level), vacuum_level: strOrNull(d.vacuum_level),
-      is_active: d.is_active,
+      is_active: d.is_active, allergens: d.allergens, storage_info: strOrNull(d.storage_info),
     }
     setBusy(true)
     try {
@@ -177,6 +179,22 @@ function ItemSheet({ item, cats, onClose }: { item: CatalogItem | null; cats: Ca
               <option key={r.id} value={r.id}>{recipeName(r, lang)}</option>
             ))}
           </Select>
+        </Field>
+        <Field label={t('cat.storageInfo')} hint={t('cat.storageInfoHint')} className="span-2">
+          <Input value={d.storage_info} placeholder="0–4 °C" onChange={e => set({ storage_info: e.target.value })} />
+        </Field>
+        <Field group label={t('rec.allergens')} hint={t('cat.allergensHint')} className="span-2">
+          <div className="chips">
+            {ALLERGENS.map(a => {
+              const on = d.allergens.includes(a)
+              return (
+                <button key={a} type="button" className={`allergen-chip${on ? ' on' : ''}`} aria-pressed={on}
+                  onClick={() => set({ allergens: on ? d.allergens.filter(x => x !== a) : [...d.allergens, a] })}>
+                  {t(`allergen.${a}` as MessageKey)}
+                </button>
+              )
+            })}
+          </div>
         </Field>
         <label className="check span-2"><input type="checkbox" checked={d.is_active} onChange={e => set({ is_active: e.target.checked })} /> {t('cat.activeHint')}</label>
       </div>
