@@ -71,6 +71,14 @@ describe('labels and notes', () => {
     expect(lines).toHaveLength(5) // not the unavailable or pending lines
   })
 
+  it('packs add up to what is in them', () => {
+    expect(totalsByUnit([
+      line('a', 'o', 'ready', { unit_snapshot: 'pack (2.5 kg)', quantity: 2 }),
+      line('b', 'o', 'short', { unit_snapshot: 'pack (800 g)', quantity: 4, fulfilled_qty: 3 }),
+      line('c', 'o', 'ready', { unit_snapshot: 'pack (16 pcs)', quantity: 3 }),
+      line('d', 'o', 'ready', { unit_snapshot: 'pcs', quantity: 5 }),
+    ])).toEqual([['kg', 7.4], ['pcs', 53]])
+  })
   it('totals per unit', () => {
     expect(totalsByUnit([line('a', 'o', 'ready'), line('b', 'o', 'ready', { unit_snapshot: 'kg', quantity: 1.5 })])).toEqual([['bag', 4], ['kg', 1.5]])
   })

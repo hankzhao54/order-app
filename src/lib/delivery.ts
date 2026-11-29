@@ -92,10 +92,26 @@ export const huDate = (iso: string, style: 'long' | 'short' = 'long') => new Dat
   style === 'long' ? { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' } : { month: '2-digit', day: '2-digit', weekday: 'short' })
 export const noLabel = (nos: number[]) => nos.map(n => `#${n}`).join(' + ')
 
-/** Sum per unit: "12 bag + 3 kg". */
+/** "pack (2.5 kg)" → 2.5 kg per pack; "pack (16 pcs)" → 16 pcs; anything else counts as itself. */
+export function packContent(unit: string | null | undefined): { per: number; base: string } | null {
+  const m = /^pack \(([\d.,]+)\s*(kg|g|pcs|l|ml)\)$/i.exec((unit ?? '').trim())
+  if (!m) return null
+  const n = Number(m[1].replace(',', '.'))
+  const u = m[2].toLowerCase()
+  if (u === 'g') return { per: n / 1000, base: 'kg' }
+  if (u === 'ml') return { per: n / 1000, base: 'l' }
+  return { per: n, base: u }
+}
+
+/** Sum per unit, with packs turned into what is in them: "12 kg + 48 pcs + 3 bottle". */
 export function totalsByUnit(lines: OrderLine[]): [string, number][] {
   const t = new Map<string, number>()
-  for (const l of lines) t.set(l.unit_snapshot || '', (t.get(l.unit_snapshot || '') ?? 0) + shipQty(l))
+  for (const l of lines) {
+    const pack = packContent(l.unit_snapshot)
+    const unit = pack ? pack.base : (l.unit_snapshot || '')
+    const qty = shipQty(l) * (pack ? pack.per : 1)
+    t.set(unit, Math.round(((t.get(unit) ?? 0) + qty) * 1000) / 1000)
+  }
   return [...t.entries()]
 }
 
