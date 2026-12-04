@@ -698,6 +698,19 @@ export const en = {
   "deliv.today": "Today",
   "deliv.nStores": "{n} stores",
   "kitchen.bucketLate": "Left over from earlier weeks",
+  "update.ready": "A new version is ready.",
+  "update.now": "Update",
+  "rep.orders": "Orders",
+  "rep.ordersCount": "Orders",
+  "rep.lines": "Lines",
+  "rep.fillRate": "Delivered in full",
+  "rep.shortOrMissing": "Short / not available",
+  "rep.storesCol": "Stores",
+  "rep.noOrders": "No orders in this period",
+  "rep.ordersFoot": "Delivered in full = lines the kitchen or buyer sent out completely, out of all lines already handled. Lines still being made don't count yet. Top 50 items shown; the CSV has all.",
+  "rep.noPricesYet": "No purchase prices yet, so amounts show as 0 Ft. Quantities are still correct.",
+  "rep.addPrices": "Add prices in the Catalog →",
+  "hist.byProductionWeek": "by production week",
 } as const
 
 export type MessageKey = keyof typeof en

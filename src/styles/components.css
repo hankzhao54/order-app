@@ -198,3 +198,8 @@
 .toast-bad { background: var(--bad); color: #fff; }
 @media (min-width: 960px) { .toasts { bottom: 24px; left: auto; right: 24px; transform: none; } }
 .card + p { margin-top: 10px; }
+.update-bar { position: fixed; z-index: 85; left: 50%; transform: translateX(-50%); top: calc(10px + env(safe-area-inset-top));
+  display: flex; align-items: center; gap: 10px; width: min(92vw, 420px); padding: 10px 10px 10px 14px; border-radius: 12px;
+  background: var(--brand); color: var(--brand-contrast); box-shadow: var(--shadow-lg); font-size: 14px; animation: rise 0.2s var(--ease); }
+.update-bar button { flex: none; border: 0; border-radius: 8px; padding: 7px 12px; font-weight: 700; background: var(--brand-contrast); color: var(--brand); cursor: pointer; }
+.update-bar button:disabled { opacity: .6; }

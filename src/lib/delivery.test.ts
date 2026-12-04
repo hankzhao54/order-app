@@ -98,3 +98,21 @@ describe('labels and notes', () => {
     expect(html).not.toMatch(/Ft\b/)
   })
 })
+
+import { fillRate, orderVolume } from './reports'
+describe('order volume report', () => {
+  const o1 = order('o1', 1, 'NEO', [line('a', 'o1', 'received'), line('b', 'o1', 'short', { fulfilled_qty: 2 }), line('c', 'o1', 'pending')])
+  const o2 = order('o2', 2, 'BUDA', [line('a', 'o2', 'unavailable', { catalog_item_id: 'c-a' }), line('d', 'o2', 'ready')])
+  const cancelled = order('o3', 3, 'NEO', [line('z', 'o3', 'pending')], { status: 'cancelled' })
+  const v = orderVolume([o1, o2, cancelled])
+  it('counts live orders and lines, ignores cancelled', () => {
+    expect(v.orders).toBe(2)
+    expect(v.total).toEqual({ lines: 5, full: 2, short: 1, missing: 1, open: 1 })
+    expect(fillRate(v.total)).toBe(0.5)
+  })
+  it('per store and per item', () => {
+    expect(v.stores.map(s => [s.id, s.orders, s.lines])).toEqual([['NEO', 1, 3], ['BUDA', 1, 2]])
+    const a = v.items.find(i => i.key === 'c-a')!
+    expect([a.lines, a.stores, a.missing, a.qty]).toEqual([2, 2, 1, 8])
+  })
+})
