@@ -5,7 +5,7 @@ database that has supabase/schema.sql + supabase/migrations applied.
 Usage:  python3 scripts/gen-db-types.py "postgresql://postgres@localhost/ordtest" > src/lib/database.types.ts
 
 (Against the live project you can instead run:
-   npx supabase gen types typescript --project-id fuqkjwfbwtnkukxoytfj --schema ordering
+   npx supabase gen types typescript --project-id ckcyhhndqudthpidnogs --schema ordering
  which produces the same shape.)
 """
 import json, subprocess, sys

@@ -16,6 +16,12 @@ npm test          # unit tests (dates, permissions, kitchen grouping, translatio
 npm run build     # type-check + production build
 ```
 
+## Supabase project
+Since 2026-12-04 the app (schemas `ordering` + the efficiency app's `kitchen`) lives in project
+**ckcyhhndqudthpidnogs** (eu-central-2). The old project `fuqkjwfbwtnkukxoytfj` keeps the noodle factory and the
+warehouse app; its `ordering`/`kitchen` tables are a read-only archive (undo statements in `_mig.lock_undo`).
+Local dev: `.env.local` points at the new project; re-link the CLI with `npx supabase link --project-ref ckcyhhndqudthpidnogs`.
+
 ## Database
 The schema is unchanged from v1 — v2 only **adds** migration `007_v2_rpcs.sql`
 (v1 keeps working against it, so both can run side by side during the switch).
@@ -29,7 +35,7 @@ The schema is unchanged from v1 — v2 only **adds** migration `007_v2_rpcs.sql`
    person whose recipe-app role differs from their ordering role (the ordering role wins).
 5. Optional: run `supabase/tests/recipes_merge_tests.sql` — prints `ALL RECIPE MERGE TESTS PASSED`.
 6. Redeploy the `admin-create-user` Edge Function (it now accepts `bar_staff`, `chef`, `kitchen_staff`):
-   `npx supabase functions deploy admin-create-user --project-ref fuqkjwfbwtnkukxoytfj`
+   `npx supabase functions deploy admin-create-user --project-ref ckcyhhndqudthpidnogs`
 7. Run `supabase/migrations/010_delivery_notes.sql` (safe to re-run), optionally `supabase/tests/delivery_tests.sql`
    (prints `ALL DELIVERY TESTS PASSED`). Then fill in **Settings → Delivery notes** (company name, address, tax
    number…), each store's address under **Locations → Delivery**, and allergens / storage per product in **Catalog**.
