@@ -1,13 +1,14 @@
 import type { Fulfillment, OrderWithLines } from './types'
 
-export type Bucket = 0 | 1 | 2 | 3 // urgent, event, this week, next week
+export type Bucket = 0 | 1 | 2 | 3 | 4 // urgent, left over from an earlier week, event, this week, next week
 
 export function bucketOf(o: Pick<OrderWithLines, 'order_type' | 'parent_order_id' | 'production_week'>, monday: string): Bucket {
   if (o.order_type === 'urgent' || o.parent_order_id) return 0
-  if (o.order_type === 'event') return 1
+  if (o.order_type === 'event') return 2
   const pw = o.production_week
-  if (!pw || pw <= monday) return 2
-  return 3
+  if (pw && pw < monday) return 1
+  if (!pw || pw === monday) return 3
+  return 4
 }
 
 export interface StoreGroup {

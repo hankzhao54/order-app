@@ -147,6 +147,8 @@ interface OrderQuery {
   statuses?: OrderStatus[]
   excludeTypes?: OrderType[]
   locationId?: string | null
+  /** Monday of a production week: weekly orders for that week + other orders placed during it */
+  productionWeek?: string
   from?: string | null
   to?: string | null
   orderBy?: 'created_at' | 'completed_at'
@@ -159,8 +161,14 @@ export async function listOrders(opts: OrderQuery = {}): Promise<OrderWithLines[
   if (opts.statuses) q = q.in('status', opts.statuses)
   if (opts.excludeTypes?.length) q = q.not('order_type', 'in', `(${opts.excludeTypes.join(',')})`)
   if (opts.locationId) q = q.eq('location_id', opts.locationId)
-  if (opts.from) q = q.gte('created_at', opts.from)
-  if (opts.to) q = q.lt('created_at', opts.to)
+  if (opts.productionWeek) {
+    // weekly orders by the week they are produced for; urgent / event orders by when they were placed
+    const inWeek = opts.from && opts.to ? `,and(production_week.is.null,created_at.gte."${opts.from}",created_at.lt."${opts.to}")` : ''
+    q = q.or(`production_week.eq.${opts.productionWeek}${inWeek}`)
+  } else {
+    if (opts.from) q = q.gte('created_at', opts.from)
+    if (opts.to) q = q.lt('created_at', opts.to)
+  }
   q = q.order(opts.orderBy ?? 'created_at', { ascending: opts.ascending ?? false })
   q = q.limit(opts.limit ?? 300)
   const { data, error } = await q

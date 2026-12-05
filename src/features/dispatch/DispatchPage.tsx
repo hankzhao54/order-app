@@ -10,9 +10,10 @@ import { QK, useAction } from '@/lib/useAction'
 import { useCatalog, useCompanyInfo, useLocations } from '@/lib/refdata'
 import { useRecipes } from '@/features/recipes/hooks'
 import { isWeekCloseTerminal, LINE_TONE } from '@/lib/status'
+import { todayISO } from '@/lib/dates'
 import { fmtDate, fmtDateTime, num } from '@/lib/format'
 import {
-  buildStops, huDate, isDeliverable, isShippable, isWaiting, noLabel, printDeliveryNotes, shipLabelLines, shipQty, storeName,
+  buildStops, deliveryDays, huDate, isDeliverable, isShippable, isWaiting, noLabel, printDeliveryNotes, shipLabelLines, shipQty, storeName,
   type NoteContext, type Stop,
 } from '@/lib/delivery'
 import { printLabels } from '@/lib/labelPrint'
@@ -32,6 +33,7 @@ export default function DispatchPage() {
   const fb = useFeedback()
   const [view, setView] = useState<'active' | 'done'>('active')
   const [delivering, setDelivering] = useState<Stop | null>(null)
+  const [pickedDay, setPickedDay] = useState<string | null>(null)
   const key = [...QK.orders, 'dispatch']
   const q = useQuery({
     queryKey: key,
@@ -56,13 +58,17 @@ export default function DispatchPage() {
     return { company: company.data ?? {}, catalog: cat, recipeAllergens }
   }, [catalog.data, recipes.data, company.data])
 
-  const visible = stops.filter(s => view === 'active'
+  const today = todayISO()
+  const { days, initial } = useMemo(() => deliveryDays(stops, today), [stops, today])
+  const day = pickedDay && days.includes(pickedDay) ? pickedDay : initial
+  const dayStops = stops.filter(s => s.date === day)
+  const openOn = (d: string) => stops.some(s => s.date === d && s.lines.some(l => isDeliverable(l) || isWaiting(l)))
+  const visible = dayStops.filter(s => view === 'active'
     ? s.lines.some(l => l.dispatch_status !== 'received')
     : s.lines.some(l => l.dispatch_status === 'received'))
   const unfinished = stops.reduce((n, s) => n + s.lines.filter(l => !isWeekCloseTerminal(l.dispatch_status)).length, 0)
-  const packedN = stops.filter(s => s.packed).length
-  const doneN = stops.filter(s => !s.lines.some(l => l.dispatch_status !== 'received' && l.dispatch_status !== 'unavailable')).length
-  const days = [...new Set(stops.map(s => s.date))].sort()
+  const packedN = dayStops.filter(s => s.packed).length
+  const doneN = dayStops.filter(s => !s.lines.some(l => l.dispatch_status !== 'received' && l.dispatch_status !== 'unavailable')).length
 
   async function closeWeek() {
     const orders = q.data ?? []
@@ -98,14 +104,12 @@ export default function DispatchPage() {
     <div className="page">
       <PageHeader
         title={t('dispatch.title')}
-        subtitle={stops.length ? <>
-          {days.map(d => huDateLocal(d)).join(' · ')} · {t('deliv.summary', { stores: stops.length, packed: packedN, done: doneN })}
-        </> : undefined}
+        subtitle={day ? t('deliv.summary', { stores: dayStops.length, packed: packedN, done: doneN }) : undefined}
         actions={<>
           <Segmented value={view} onChange={setView} options={[{ value: 'active', label: t('dispatch.active') }, { value: 'done', label: t('deliv.delivered') }]} />
-          {stops.length > 0 && <>
-            <Button variant="ghost" icon={<FileText size={16} />} onClick={() => printNotes(stops.filter(s => s.lines.some(isShippable)))}>{t('deliv.allNotes')}</Button>
-            <Button variant="ghost" icon={<Tag size={16} />} onClick={() => printShipLabels(stops)}>{t('deliv.allLabels')}</Button>
+          {dayStops.length > 0 && <>
+            <Button variant="ghost" icon={<FileText size={16} />} onClick={() => printNotes(dayStops.filter(s => s.lines.some(isShippable)))}>{t('deliv.allNotes')}</Button>
+            <Button variant="ghost" icon={<Tag size={16} />} onClick={() => printShipLabels(dayStops)}>{t('deliv.allLabels')}</Button>
           </>}
           {can('dispatch.bulk') && (
             <Button icon={<Archive size={16} />} loading={isBusy('close')} onClick={closeWeek} title={unfinished ? t('dispatch.closeBlocked', { n: unfinished }) : undefined}>
@@ -114,6 +118,21 @@ export default function DispatchPage() {
           )}
         </>}
       />
+
+      {days.length > 1 && (
+        <div className="day-picker" role="tablist" aria-label={t('deliv.day')}>
+          {days.map(d => {
+            const overdue = d < today && openOn(d)
+            return (
+              <button key={d} type="button" role="tab" aria-selected={d === day}
+                className={`day-chip${d === day ? ' on' : ''}${overdue ? ' overdue' : ''}`} onClick={() => setPickedDay(d)}>
+                <span>{fmtDate(d)}</span>
+                <small>{overdue ? t('deliv.overdue') : d === today ? t('deliv.today') : t('deliv.nStores', { n: stops.filter(s => s.date === d).length })}</small>
+              </button>
+            )
+          })}
+        </div>
+      )}
 
       {q.isPending ? <Skeleton variant="cards" rows={3} /> : !visible.length ? (
         <Empty icon={<Truck size={36} />} title={view === 'active' ? t('dispatch.empty') : t('deliv.noneDelivered')}>{view === 'active' ? t('dispatch.emptyHint') : null}</Empty>
@@ -146,8 +165,6 @@ export default function DispatchPage() {
     </div>
   )
 }
-
-const huDateLocal = (d: string) => fmtDate(d)
 
 const RANK: Record<string, number> = { ready: 0, short: 0, dispatched: 1, pending: 2, procuring: 3, unavailable: 4, received: 5 }
 const rank = (l: OrderLine) => RANK[l.dispatch_status] ?? 9

@@ -9,12 +9,15 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      registerType: 'autoUpdate',
+      // the app decides when to switch to a new version (see src/lib/pwa.ts): never mid-task,
+      // as soon as the tab is in the background, or when someone taps "Update"
+      registerType: 'prompt',
+      injectRegister: false,
       includeAssets: ['icon.svg', 'apple-touch-icon.png'],
       workbox: {
         cleanupOutdatedCaches: true,
+        // a page opened before the service worker existed is taken over too, so its update can be applied
         clientsClaim: true,
-        skipWaiting: true,
         // the bundled user guides are standalone documents, not SPA routes
         navigateFallbackDenylist: [/^\/user-guide(-hu)?\.html$/],
         runtimeCaching: [

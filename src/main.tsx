@@ -7,6 +7,8 @@ import { AuthProvider } from './lib/auth'
 import { I18nProvider } from './lib/i18n'
 import { FeedbackProvider } from './ui/feedback'
 import { App } from './App'
+import { startUpdates } from './lib/pwa'
+import { UpdateBar } from './ui/UpdateBar'
 import './styles/tokens.css'
 import './styles/base.css'
 import './styles/components.css'
@@ -16,6 +18,8 @@ import './styles/pages.css'
 const legacy = window.location.hash.match(/^#recipe\/([^/?#]+)/)
 if (legacy) window.history.replaceState(null, '', `/recipes/${legacy[1]}`)
 
+startUpdates()
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <BrowserRouter>
@@ -24,6 +28,7 @@ createRoot(document.getElementById('root')!).render(
           <FeedbackProvider>
             <AuthProvider>
               <App />
+              <UpdateBar />
             </AuthProvider>
           </FeedbackProvider>
         </I18nProvider>

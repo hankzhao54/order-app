@@ -31,7 +31,7 @@ export default function HistoryPage() {
     ? { from: zonedMidnightISO(week), to: zonedMidnightISO(addDays(week, 7)) }
     : { from: zonedMidnightISO(from), to: zonedMidnightISO(addDays(to, 1)) }, [mode, week, from, to])
 
-  const orders = useQuery({ queryKey: ['history', 'orders', range, effLoc], enabled: tab === 'orders', queryFn: () => api.listOrders({ ...range, locationId: effLoc, limit: 1000 }) })
+  const orders = useQuery({ queryKey: ['history', 'orders', range, effLoc], enabled: tab === 'orders', queryFn: () => api.listOrders({ ...range, productionWeek: mode === 'week' ? week : undefined, locationId: effLoc, limit: 1000 }) })
   const deliveries = useQuery({ queryKey: ['history', 'del', range, effLoc], enabled: tab === 'deliveries', queryFn: () => api.listDispatched({ ...range, locationId: effLoc }) })
   const tasks = useQuery({ queryKey: ['history', 'buy', range, effLoc], enabled: tab === 'buy', queryFn: () => api.listTasksInRange({ ...range, locationId: effLoc }) })
   const current = tab === 'orders' ? orders : tab === 'deliveries' ? deliveries : tasks
@@ -73,6 +73,7 @@ export default function HistoryPage() {
           <div className="row gap-1">
             <Button size="sm" variant="ghost" aria-label="‹" icon={<ChevronLeft size={16} />} onClick={() => setWeek(w => addDays(w, -7))} />
             <b className="nowrap">{fmtDate(week)} – {fmtDate(addDays(week, 6))}</b>
+            {tab === 'orders' && <span className="muted small nowrap">{t('hist.byProductionWeek')}</span>}
             <Button size="sm" variant="ghost" aria-label="›" icon={<ChevronRight size={16} />} onClick={() => setWeek(w => addDays(w, 7))} />
             {week !== thisMonday() && <Button size="sm" variant="ghost" onClick={() => setWeek(thisMonday())}>{t('hist.thisWeek')}</Button>}
           </div>

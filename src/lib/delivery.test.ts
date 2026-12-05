@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildStops, deliveryNotesDocument, plannedDate, shipLabelLines, totalsByUnit, type Stop } from './delivery'
+import { buildStops, deliveryDays, deliveryNotesDocument, plannedDate, shipLabelLines, totalsByUnit, type Stop } from './delivery'
 import type { CatalogItem, DispatchStatus, OrderWithLines } from './types'
 
 const line = (id: string, order: string, status: DispatchStatus, extra: Partial<OrderWithLines['items'][number]> = {}) => ({
@@ -44,6 +44,19 @@ describe('buildStops', () => {
   })
 })
 
+describe('weeks never share a stop', () => {
+  const old = order('o9', 3, 'NEO', [line('a', 'o9', 'ready')], { production_week: '2026-06-01' })
+  const now = order('o10', 40, 'NEO', [line('b', 'o10', 'pending')], { production_week: '2026-11-30' })
+  const stops = buildStops([now, old], [loc('NEO')])
+  it('one stop per store and delivery day, oldest day first', () => {
+    expect(stops.map(s => [s.date, s.nos])).toEqual([['2026-06-04', [3]], ['2026-12-03', [40]]])
+  })
+  it('defaults to the next day with work, not an old leftover', () => {
+    expect(deliveryDays(stops, '2026-11-28')).toEqual({ days: ['2026-06-04', '2026-12-03'], initial: '2026-12-03' })
+    expect(deliveryDays(stops, '2026-12-10').initial).toBe('2026-12-03')
+  })
+})
+
 describe('labels and notes', () => {
   const o1 = order('o1', 9, 'NEO', [line('x', 'o1', 'ready'), line('y', 'o1', 'short', { fulfilled_qty: 3 }), line('n', 'o1', 'unavailable', { unavail_reason: 'out' }), line('p', 'o1', 'pending')])
   const stop: Stop = buildStops([o1], [loc('NEO', { name_hu: '101 Neo', address: '1011 <Fő> u.' })])[0]
@@ -58,6 +71,14 @@ describe('labels and notes', () => {
     expect(lines).toHaveLength(5) // not the unavailable or pending lines
   })
 
+  it('packs add up to what is in them', () => {
+    expect(totalsByUnit([
+      line('a', 'o', 'ready', { unit_snapshot: 'pack (2.5 kg)', quantity: 2 }),
+      line('b', 'o', 'short', { unit_snapshot: 'pack (800 g)', quantity: 4, fulfilled_qty: 3 }),
+      line('c', 'o', 'ready', { unit_snapshot: 'pack (16 pcs)', quantity: 3 }),
+      line('d', 'o', 'ready', { unit_snapshot: 'pcs', quantity: 5 }),
+    ])).toEqual([['kg', 7.4], ['pcs', 53]])
+  })
   it('totals per unit', () => {
     expect(totalsByUnit([line('a', 'o', 'ready'), line('b', 'o', 'ready', { unit_snapshot: 'kg', quantity: 1.5 })])).toEqual([['bag', 4], ['kg', 1.5]])
   })
@@ -75,5 +96,23 @@ describe('labels and notes', () => {
     expect(html).toContain('rendelve: 4')
     expect(html).not.toContain('HU c-p')
     expect(html).not.toMatch(/Ft\b/)
+  })
+})
+
+import { fillRate, orderVolume } from './reports'
+describe('order volume report', () => {
+  const o1 = order('o1', 1, 'NEO', [line('a', 'o1', 'received'), line('b', 'o1', 'short', { fulfilled_qty: 2 }), line('c', 'o1', 'pending')])
+  const o2 = order('o2', 2, 'BUDA', [line('a', 'o2', 'unavailable', { catalog_item_id: 'c-a' }), line('d', 'o2', 'ready')])
+  const cancelled = order('o3', 3, 'NEO', [line('z', 'o3', 'pending')], { status: 'cancelled' })
+  const v = orderVolume([o1, o2, cancelled])
+  it('counts live orders and lines, ignores cancelled', () => {
+    expect(v.orders).toBe(2)
+    expect(v.total).toEqual({ lines: 5, full: 2, short: 1, missing: 1, open: 1 })
+    expect(fillRate(v.total)).toBe(0.5)
+  })
+  it('per store and per item', () => {
+    expect(v.stores.map(s => [s.id, s.orders, s.lines])).toEqual([['NEO', 1, 3], ['BUDA', 1, 2]])
+    const a = v.items.find(i => i.key === 'c-a')!
+    expect([a.lines, a.stores, a.missing, a.qty]).toEqual([2, 2, 1, 8])
   })
 })

@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Download, Search } from 'lucide-react'
+import { Download, Info, Search } from 'lucide-react'
+import { Link } from 'react-router'
 import * as api from '@/lib/api'
+import { useAuth } from '@/lib/auth'
 import { useI18n, itemName } from '@/lib/i18n'
 import type { MessageKey } from '@/lib/i18n/en'
 import { useCatalog, useLocations } from '@/lib/refdata'
@@ -9,29 +11,31 @@ import { rangeStartISO, todayISO } from '@/lib/dates'
 import { fmtDateTime, huf, matches, num } from '@/lib/format'
 import { downloadCSV } from '@/lib/csv'
 import { Card, Empty, Input, PageHeader, Segmented, Select, Skeleton, Stat } from '@/ui/primitives'
+import { fillRate, orderVolume, type FillStats } from '@/lib/reports'
 
 type Range = 'week' | 'month' | 'all'
 
 export default function ReportsPage() {
   const { t } = useI18n()
-  const [tab, setTab] = useState<'spend' | 'stock'>('spend')
+  const [tab, setTab] = useState<'orders' | 'spend' | 'stock'>('orders')
   const [range, setRange] = useState<Range>('month')
   return (
     <div className="page">
       <PageHeader
         title={t('rep.title')}
         actions={<>
-          <Segmented value={tab} onChange={setTab} options={[{ value: 'spend', label: t('rep.spend') }, { value: 'stock', label: t('rep.stockLog') }]} />
+          <Segmented value={tab} onChange={setTab} options={[{ value: 'orders', label: t('rep.orders') }, { value: 'spend', label: t('rep.spend') }, { value: 'stock', label: t('rep.stockLog') }]} />
           <Segmented size="sm" value={range} onChange={setRange} options={[{ value: 'week', label: t('rep.week') }, { value: 'month', label: t('rep.month') }, { value: 'all', label: t('rep.all') }]} />
         </>}
       />
-      {tab === 'spend' ? <Spend range={range} /> : <StockLog range={range} />}
+      {tab === 'orders' ? <Orders range={range} /> : tab === 'spend' ? <Spend range={range} /> : <StockLog range={range} />}
     </div>
   )
 }
 
 function Spend({ range }: { range: Range }) {
   const { t, lang } = useI18n()
+  const { can } = useAuth()
   const [view, setView] = useState<'item' | 'supplier' | 'store'>('item')
   const since = rangeStartISO(range)
   const bought = useQuery({ queryKey: ['rep', 'bought', since], queryFn: () => api.listBoughtSince(since) })
@@ -70,8 +74,13 @@ function Spend({ range }: { range: Range }) {
 
   if (bought.isPending || prices.isPending) return <Skeleton rows={6} />
   const max = Math.max(1, ...data.groups.map(g => g.cost))
+  const noPrices = data.rows.length > 0 && data.missing === data.rows.length
   return (
     <>
+      {noPrices && (
+        <p className="note note-info row gap-1"><Info size={16} />
+          <span>{t('rep.noPricesYet')} {can('catalog.prices') && <Link to="/admin/catalog">{t('rep.addPrices')}</Link>}</span></p>
+      )}
       <div className="stats">
         <Stat value={huf(data.total)} label={t('rep.totalSpend')} />
         <Stat value={data.rows.length} label={t('rep.itemsBought')} />
@@ -103,6 +112,79 @@ function Spend({ range }: { range: Range }) {
         </Card>
       )}
       <p className="muted small">{t('rep.spendFoot')}</p>
+    </>
+  )
+}
+
+const pct = (s: FillStats) => { const r = fillRate(s); return r == null ? '—' : `${Math.round(r * 100)}%` }
+
+/** What was ordered and how reliably it went out — works without any prices. */
+function Orders({ range }: { range: Range }) {
+  const { t, lang } = useI18n()
+  const [view, setView] = useState<'store' | 'item'>('store')
+  const since = rangeStartISO(range)
+  const q = useQuery({ queryKey: ['rep', 'orders', since], queryFn: () => api.listOrders({ from: since ?? undefined, limit: 2000 }) })
+  const catalog = useCatalog()
+  const cat = useMemo(() => new Map((catalog.data ?? []).map(c => [c.id, c])), [catalog.data])
+  const v = useMemo(() => orderVolume(q.data ?? []), [q.data])
+  if (q.isPending) return <Skeleton rows={6} />
+  const label = (key: string, name: string) => (cat.get(key) ? itemName(lang, cat.get(key)) : name)
+  const items = v.items.slice(0, 50)
+  const max = Math.max(1, ...(view === 'store' ? v.stores.map(s => s.lines) : items.map(i => i.lines)))
+  return (
+    <>
+      <div className="stats">
+        <Stat value={v.orders} label={t('rep.ordersCount')} />
+        <Stat value={v.total.lines} label={t('rep.lines')} />
+        <Stat tone="ok" value={pct(v.total)} label={t('rep.fillRate')} />
+        <Stat tone={v.total.short + v.total.missing ? 'warn' : 'neutral'} value={v.total.short + v.total.missing} label={t('rep.shortOrMissing')} />
+      </div>
+      <div className="toolbar">
+        <Segmented size="sm" value={view} onChange={setView} options={[{ value: 'store', label: t('rep.byStore') }, { value: 'item', label: t('rep.byItem') }]} />
+        <span className="grow" />
+        <button type="button" className="btn btn-ghost btn-sm" disabled={!v.orders} onClick={() => view === 'store'
+          ? downloadCSV(`orders-by-store-${range}-${todayISO()}`, [
+              { label: 'Store', value: s => s.name }, { label: 'Orders', value: s => s.orders }, { label: 'Lines', value: s => s.lines },
+              { label: 'Full', value: s => s.full }, { label: 'Short', value: s => s.short }, { label: 'Not available', value: s => s.missing }, { label: 'Fill %', value: s => pct(s) },
+            ], v.stores)
+          : downloadCSV(`orders-by-item-${range}-${todayISO()}`, [
+              { label: 'Item', value: i => label(i.key, i.name) }, { label: 'Qty', value: i => i.qty }, { label: 'Unit', value: i => i.unit },
+              { label: 'Stores', value: i => i.stores }, { label: 'Lines', value: i => i.lines }, { label: 'Short', value: i => i.short },
+              { label: 'Not available', value: i => i.missing }, { label: 'Fill %', value: i => pct(i) },
+            ], v.items)}><Download size={16} /><span>{t('common.exportCsv')}</span></button>
+      </div>
+      {!v.orders ? <Empty title={t('rep.noOrders')} /> : view === 'store' ? (
+        <Card className="table-wrap">
+          <table className="table">
+            <thead><tr><th>{t('rep.store')}</th><th className="num">{t('rep.ordersCount')}</th><th className="num">{t('rep.lines')}</th><th className="num">{t('rep.shortOrMissing')}</th><th className="num">{t('rep.fillRate')}</th><th className="w-bar" /></tr></thead>
+            <tbody>{v.stores.map(s => (
+              <tr key={s.id}>
+                <td>{s.name}</td><td className="num">{s.orders}</td><td className="num">{s.lines}</td>
+                <td className={`num ${s.short + s.missing ? 'text-warn' : 'muted'}`}>{s.short + s.missing}</td>
+                <td className="num"><b>{pct(s)}</b></td>
+                <td><div className="bar"><div style={{ width: `${(s.lines / max) * 100}%` }} /></div></td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </Card>
+      ) : (
+        <Card className="table-wrap">
+          <table className="table">
+            <thead><tr><th>{t('common.item')}</th><th className="num">{t('common.qty')}</th><th className="num">{t('rep.storesCol')}</th><th className="num">{t('rep.shortOrMissing')}</th><th className="num">{t('rep.fillRate')}</th><th className="w-bar" /></tr></thead>
+            <tbody>{items.map(i => (
+              <tr key={i.key}>
+                <td>{label(i.key, i.name)}</td>
+                <td className="num">{num(i.qty)} <span className="muted small">{i.unit}</span></td>
+                <td className="num">{i.stores}</td>
+                <td className={`num ${i.short + i.missing ? 'text-warn' : 'muted'}`}>{i.short + i.missing}</td>
+                <td className="num"><b>{pct(i)}</b></td>
+                <td><div className="bar"><div style={{ width: `${(i.lines / max) * 100}%` }} /></div></td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </Card>
+      )}
+      <p className="muted small">{t('rep.ordersFoot')}</p>
     </>
   )
 }

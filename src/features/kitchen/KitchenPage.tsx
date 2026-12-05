@@ -18,7 +18,7 @@ import { OrderTicket } from './OrderTicket'
 import { ByItemView } from './ByItemView'
 
 type View = 'orders' | 'items' | 'completed' | 'cancelled'
-const BUCKET_KEY: Record<Bucket, MessageKey> = { 0: 'kitchen.bucketUrgent', 1: 'kitchen.bucketEvent', 2: 'kitchen.bucketThisWeek', 3: 'kitchen.bucketNextWeek' }
+const BUCKET_KEY: Record<Bucket, MessageKey> = { 0: 'kitchen.bucketUrgent', 1: 'kitchen.bucketLate', 2: 'kitchen.bucketEvent', 3: 'kitchen.bucketThisWeek', 4: 'kitchen.bucketNextWeek' }
 
 export default function KitchenPage() {
   const { t } = useI18n()
@@ -88,35 +88,41 @@ export default function KitchenPage() {
         <Empty icon={<ChefHat size={36} />} title={t('kitchen.empty')}>{t('kitchen.emptyHint')}</Empty>
       ) : (
         <div className="tickets">
-          {groups.map((g, gi) => {
-            const header = gi === 0 || groups[gi - 1].bucket !== g.bucket
-            const multi = g.orders.length > 1
-            const isOpen = expanded[g.key] ?? !multi
-            return (
-              <div key={g.key} className="ticket-group-wrap">
-                {header && <h2 className={`bucket bucket-${g.bucket}`}>{t(BUCKET_KEY[g.bucket])}</h2>}
-                {multi && (
-                  <button type="button" className="store-group" aria-expanded={isOpen} onClick={() => setExpanded(e => ({ ...e, [g.key]: !isOpen }))}>
-                    {isOpen ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
-                    <b>{g.location}</b>
-                    <Badge>{t('kitchen.nOrders', { n: g.orders.length })}</Badge>
-                    {!isOpen && (
-                      <span className="tally">
-                        {[...g.tally.entries()].map(([name, v]) => <span key={name} className="tally-chip">{name} <b>×{qtyUnit(v.qty)}</b></span>)}
-                      </span>
-                    )}
-                  </button>
-                )}
-                {isOpen && (
-                  <div className={`ticket-grid${multi ? ' grouped' : ''}`}>
-                    {g.orders.map(o => (
-                      <OrderTicket key={o.id} order={o} stock={stock.data ?? {}} recipeFor={recipeFor} onEditing={setEditing} />
-                    ))}
-                  </div>
-                )}
+          {buckets(groups).map(({ bucket, list }) => (
+            <section key={bucket} className="ticket-bucket">
+              <h2 className={`bucket bucket-${bucket}`}>{t(BUCKET_KEY[bucket])}</h2>
+              {/* one grid per bucket, so single-order stores sit side by side; a store with
+                  several orders takes a full row with its own grid */}
+              <div className="ticket-grid">
+                {list.map(g => {
+                  const multi = g.orders.length > 1
+                  const isOpen = expanded[g.key] ?? !multi
+                  if (!multi) return <OrderTicket key={g.key} order={g.orders[0]} stock={stock.data ?? {}} recipeFor={recipeFor} onEditing={setEditing} />
+                  return (
+                    <div key={g.key} className="ticket-group-wrap span-all">
+                      <button type="button" className="store-group" aria-expanded={isOpen} onClick={() => setExpanded(e => ({ ...e, [g.key]: !isOpen }))}>
+                        {isOpen ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
+                        <b>{g.location}</b>
+                        <Badge>{t('kitchen.nOrders', { n: g.orders.length })}</Badge>
+                        {!isOpen && (
+                          <span className="tally">
+                            {[...g.tally.entries()].map(([name, v]) => <span key={name} className="tally-chip">{name} <b>×{qtyUnit(v.qty)}</b></span>)}
+                          </span>
+                        )}
+                      </button>
+                      {isOpen && (
+                        <div className="ticket-grid grouped">
+                          {g.orders.map(o => (
+                            <OrderTicket key={o.id} order={o} stock={stock.data ?? {}} recipeFor={recipeFor} onEditing={setEditing} />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
               </div>
-            )
-          })}
+            </section>
+          ))}
         </div>
       ))}
 
@@ -178,4 +184,15 @@ function ArchiveList({ loading, orders, empty, when, action }: {
       ))}
     </div>
   )
+}
+
+/** Consecutive groups with the same bucket (urgent / this week / next week …), in order. */
+function buckets<G extends { bucket: Bucket }>(groups: G[]): { bucket: Bucket; list: G[] }[] {
+  const out: { bucket: Bucket; list: G[] }[] = []
+  for (const g of groups) {
+    const last = out[out.length - 1]
+    if (last && last.bucket === g.bucket) last.list.push(g)
+    else out.push({ bucket: g.bucket, list: [g] })
+  }
+  return out
 }

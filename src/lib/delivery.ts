@@ -40,12 +40,19 @@ export function plannedDate(o: Pick<OrderWithLines, 'production_week' | 'event_d
   return o.created_at.slice(0, 10)
 }
 
-/** Group open orders into one stop per store (stores sorted by name). */
+/**
+ * Group open orders into one stop per store and delivery day (sorted by day, then store name).
+ * Orders of different weeks never share a stop, so a delivery note never mixes weeks.
+ */
 export function buildStops(orders: OrderWithLines[], locations: Stop['location'][], weekday = DEFAULT_DELIVERY_WEEKDAY): Stop[] {
-  const byLoc = new Map<string, OrderWithLines[]>()
-  for (const o of orders) byLoc.set(o.location_id, [...(byLoc.get(o.location_id) ?? []), o])
+  const byKey = new Map<string, OrderWithLines[]>()
+  for (const o of orders) {
+    const k = `${plannedDate(o, weekday)}|${o.location_id}`
+    byKey.set(k, [...(byKey.get(k) ?? []), o])
+  }
   const stops: Stop[] = []
-  for (const [locId, os] of byLoc) {
+  for (const [key, os] of byKey) {
+    const locId = key.split('|')[1]
     const location = locations.find(l => l.id === locId)
       ?? { id: locId, name_en: os[0].location?.name_en ?? '—', name_hu: null, address: null, contact_person: null, phone: null, delivery_notes: null }
     os.sort((a, b) => (a.no ?? 0) - (b.no ?? 0))
@@ -57,12 +64,21 @@ export function buildStops(orders: OrderWithLines[], locations: Stop['location']
     stops.push({
       location, orders: os, lines,
       nos: os.map(o => o.no).filter((n): n is number => n != null),
-      date: delivered && !lines.some(l => isDeliverable(l) || isWaiting(l)) ? delivered.delivered_at!.slice(0, 10) : planned,
+      date: planned,
       packed: lastPacked ? { at: lastPacked.packed_at!, by: lastPacked.packed_by_name ?? null } : null,
       delivered: delivered ? { at: delivered.delivered_at!, by: delivered.received_by ?? null } : null,
     })
   }
-  return stops.sort((a, b) => storeName(a.location).localeCompare(storeName(b.location)))
+  return stops.sort((a, b) => a.date.localeCompare(b.date) || storeName(a.location).localeCompare(storeName(b.location)))
+}
+
+/** Delivery days that have stops, oldest first, and the one to show by default:
+ *  the first day from today on that still has something to deliver, else the last one. */
+export function deliveryDays(stops: Stop[], today: string): { days: string[]; initial: string | null } {
+  const days = [...new Set(stops.map(s => s.date))].sort()
+  const open = (d: string) => stops.some(s => s.date === d && s.lines.some(l => isDeliverable(l) || isWaiting(l)))
+  const initial = days.find(d => d >= today && open(d)) ?? days.find(d => d >= today) ?? [...days].reverse().find(open) ?? days[days.length - 1] ?? null
+  return { days, initial }
 }
 
 export const storeName = (l: Pick<Location, 'name_en' | 'name_hu'>) => l.name_hu || l.name_en
@@ -76,10 +92,26 @@ export const huDate = (iso: string, style: 'long' | 'short' = 'long') => new Dat
   style === 'long' ? { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' } : { month: '2-digit', day: '2-digit', weekday: 'short' })
 export const noLabel = (nos: number[]) => nos.map(n => `#${n}`).join(' + ')
 
-/** Sum per unit: "12 bag + 3 kg". */
+/** "pack (2.5 kg)" → 2.5 kg per pack; "pack (16 pcs)" → 16 pcs; anything else counts as itself. */
+export function packContent(unit: string | null | undefined): { per: number; base: string } | null {
+  const m = /^pack \(([\d.,]+)\s*(kg|g|pcs|l|ml)\)$/i.exec((unit ?? '').trim())
+  if (!m) return null
+  const n = Number(m[1].replace(',', '.'))
+  const u = m[2].toLowerCase()
+  if (u === 'g') return { per: n / 1000, base: 'kg' }
+  if (u === 'ml') return { per: n / 1000, base: 'l' }
+  return { per: n, base: u }
+}
+
+/** Sum per unit, with packs turned into what is in them: "12 kg + 48 pcs + 3 bottle". */
 export function totalsByUnit(lines: OrderLine[]): [string, number][] {
   const t = new Map<string, number>()
-  for (const l of lines) t.set(l.unit_snapshot || '', (t.get(l.unit_snapshot || '') ?? 0) + shipQty(l))
+  for (const l of lines) {
+    const pack = packContent(l.unit_snapshot)
+    const unit = pack ? pack.base : (l.unit_snapshot || '')
+    const qty = shipQty(l) * (pack ? pack.per : 1)
+    t.set(unit, Math.round(((t.get(unit) ?? 0) + qty) * 1000) / 1000)
+  }
   return [...t.entries()]
 }
 
