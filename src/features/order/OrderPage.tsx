@@ -39,7 +39,8 @@ export default function OrderPage() {
   const templates = useQuery({ queryKey: ['templates', locId], enabled: !!locId, queryFn: () => api.listTemplates(locId) })
   const cart = useCart(locId)
 
-  const items = catalog.data ?? []
+  // purchased ingredients are bought by each site from suppliers, not ordered from the kitchen
+  const items = useMemo(() => (catalog.data ?? []).filter(c => c.kind !== 'ingredient'), [catalog.data])
   const byId = useMemo(() => new Map(items.map(i => [i.id, i])), [items])
   const favSet = useMemo(() => new Set(favs.data ?? []), [favs.data])
   const byCat = useMemo(() => {

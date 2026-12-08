@@ -14,6 +14,7 @@ export const queryClient = new QueryClient({
 
 export type RealtimeTable =
   | 'orders' | 'order_items' | 'procurement_tasks' | 'stock_batches' | 'stock_returns' | 'location_stock'
+  | 'goods_receipts' | 'stocktakes' | 'stocktake_lines'
 
 /**
  * Invalidate the given query keys whenever one of the tables changes on the

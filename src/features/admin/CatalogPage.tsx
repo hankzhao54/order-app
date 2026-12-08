@@ -5,7 +5,7 @@ import * as api from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { useI18n, itemName } from '@/lib/i18n'
 import { QK, useAction } from '@/lib/useAction'
-import { fmtDate, matches, num } from '@/lib/format'
+import { fmtDate, hufUnit, matches, num } from '@/lib/format'
 import { todayISO } from '@/lib/dates'
 import { useFeedback } from '@/ui/feedback'
 import { Badge, Button, Card, Empty, Field, Input, PageHeader, Segmented, Select, Skeleton } from '@/ui/primitives'
@@ -43,12 +43,14 @@ function Items({ items, cats }: { items: CatalogItem[]; cats: Category[] }) {
   const [q, setQ] = useState('')
   const [fCat, setFCat] = useState('')
   const [fActive, setFActive] = useState<'active' | 'inactive' | 'all'>('active')
+  const [fKind, setFKind] = useState<'product' | 'ingredient'>('product')
   const [editing, setEditing] = useState<CatalogItem | 'new' | null>(null)
   const catName = useMemo(() => new Map(cats.map(c => [c.id, c.name_en])), [cats])
   const list = items
     .filter(i => matches([i.name_en, i.name_hu], q))
     .filter(i => !fCat || i.category_id === fCat)
     .filter(i => fActive === 'all' || (fActive === 'active' ? i.is_active : !i.is_active))
+    .filter(i => (i.kind || 'product') === fKind)
 
   return (
     <>
@@ -58,6 +60,7 @@ function Items({ items, cats }: { items: CatalogItem[]; cats: Category[] }) {
           <option value="">{t('cat.allCategories')}</option>
           {cats.map(c => <option key={c.id} value={c.id}>{c.name_en}</option>)}
         </Select>
+        <Segmented size="sm" value={fKind} onChange={setFKind} options={[{ value: 'product', label: t('cat.kindProduct') }, { value: 'ingredient', label: t('cat.kindIngredient') }]} />
         <Segmented size="sm" value={fActive} onChange={setFActive} options={[{ value: 'active', label: t('cat.active') }, { value: 'inactive', label: t('cat.inactive') }, { value: 'all', label: t('cat.all') }]} />
         <Button variant="primary" icon={<Plus size={16} />} onClick={() => setEditing('new')}>{t('cat.addItem')}</Button>
       </div>
@@ -73,7 +76,7 @@ function Items({ items, cats }: { items: CatalogItem[]; cats: Category[] }) {
                   <td>{i.default_fulfillment === 'make' ? <Badge tone="ok"><ChefHat size={12} /> {t('cat.make')}</Badge> : i.default_fulfillment === 'purchase' ? <Badge tone="buy"><ShoppingCart size={12} /> {t('cat.buy')}</Badge> : <Badge tone="warn">?</Badge>}</td>
                   <td>{i.order_unit || <span className="muted">—</span>}</td>
                   <td className="muted small">
-                    {[i.shelf_life_days != null && t('cat.shelfShort', { n: i.shelf_life_days }), i.storage_location, i.reorder_level != null && `≤ ${num(i.reorder_level)}`].filter(Boolean).join(' · ')}
+                    {[i.last_price != null && `${hufUnit(i.last_price)}/${i.stock_unit || '?'}`, i.shelf_life_days != null && t('cat.shelfShort', { n: i.shelf_life_days }), i.storage_location, i.reorder_level != null && `≤ ${num(i.reorder_level)}`].filter(Boolean).join(' · ')}
                   </td>
                   <td>{!i.is_active && <Badge>{t('cat.inactive')}</Badge>}</td>
                 </tr>

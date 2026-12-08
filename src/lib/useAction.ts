@@ -42,5 +42,9 @@ export const QK = {
   stock: ['stock'] as const,
   central: ['central-available'] as const,
   incoming: ['incoming'] as const,
+  receipts: ['receipts'] as const,
+  stocktake: ['stocktake'] as const,
+  units: ['item-units'] as const,
+  suppliers: ['suppliers'] as const,
   admin: ['admin'] as const,
 }

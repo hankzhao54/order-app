@@ -401,3 +401,22 @@
 .day-chip small { font-size: 12px; font-weight: 500; color: var(--text-3); }
 .day-chip.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
 .day-chip.overdue small { color: var(--bad); font-weight: 600; }
+
+/* ---- supplier deliveries & stocktakes (011) ---- */
+.mb-1 { margin-bottom: 6px; } .mb-2 { margin-bottom: 12px; }
+.task-row.as-button { width: 100%; background: none; border-left: 0; border-right: 0; border-bottom: 0; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.task-row.as-button:hover { background: var(--surface-2, rgba(0,0,0,.03)); }
+.task-row.voided { opacity: .55; }
+.task-row.voided .task-name { text-decoration: line-through; }
+.icon-btn { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); cursor: pointer; }
+.icon-btn:hover { color: var(--bad, #c0392b); }
+.gr-lines { display: grid; gap: 10px; }
+.gr-line { border: 1px solid var(--border); border-radius: var(--radius-sm, 10px); padding: 10px 12px; background: var(--surface); }
+.gr-line-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.gr-line-fields { display: grid; grid-template-columns: 90px minmax(120px, 1fr) 110px 76px; gap: 6px; margin-bottom: 4px; }
+@media (max-width: 560px) { .gr-line-fields { grid-template-columns: 1fr 1.4fr; } }
+.w-price { min-width: 0; } .w-vat { min-width: 0; }
+.st-start .task-row { padding-left: 4px; padding-right: 4px; }
+.st-bar .stats { margin-bottom: 0; }
+.st-bar .progress { height: 6px; border-radius: 999px; background: var(--surface-3, #eee); overflow: hidden; }
+.st-bar .progress span { display: block; height: 100%; background: var(--ok, #2e9d5b); transition: width .3s; }

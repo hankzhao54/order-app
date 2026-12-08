@@ -11,8 +11,8 @@ export type Capability =
 const CAPS: Record<Role, Capability[]> = {
   // stores no longer confirm deliveries in the app — the signed delivery note is the record (010)
   restaurant_orderer: ['order', 'buy.request', 'history', 'recipes'],
-  store_manager: ['order', 'buy.request', 'history', 'inventory', 'catalog', 'recipes'],
-  bar_staff: ['inventory', 'recipes'],
+  store_manager: ['order', 'buy.request', 'history', 'inventory', 'receiving', 'catalog', 'recipes'],
+  bar_staff: ['inventory', 'receiving', 'recipes'],
   chef: ['recipes', 'recipes.edit'],
   kitchen_staff: ['recipes'],
   driver: ['buy.work', 'dispatch', 'history', 'history.all'],

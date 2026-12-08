@@ -80,6 +80,11 @@ export type Database = {
           recipe_ref: string | null
           allergens: string[]
           storage_info: string | null
+          kind: string
+          fruitsys_id: number | null
+          last_price: number | null
+          last_price_at: string | null
+          vat_rate: number | null
         }
         Insert: {
           id?: string
@@ -106,6 +111,11 @@ export type Database = {
           recipe_ref?: string | null
           allergens?: string[]
           storage_info?: string | null
+          kind?: string
+          fruitsys_id?: number | null
+          last_price?: number | null
+          last_price_at?: string | null
+          vat_rate?: number | null
         }
         Update: {
           id?: string
@@ -132,6 +142,11 @@ export type Database = {
           recipe_ref?: string | null
           allergens?: string[]
           storage_info?: string | null
+          kind?: string
+          fruitsys_id?: number | null
+          last_price?: number | null
+          last_price_at?: string | null
+          vat_rate?: number | null
         }
         Relationships: [
           {
@@ -181,6 +196,129 @@ export type Database = {
         Relationships: [
         ]
       }
+      goods_receipt_lines: {
+        Row: {
+          id: string
+          receipt_id: string
+          catalog_item_id: string
+          unit_name: string
+          unit_factor: number
+          qty: number
+          unit_price_net: number
+          vat_rate: number
+          batch_id: string | null
+        }
+        Insert: {
+          id?: string
+          receipt_id: string
+          catalog_item_id: string
+          unit_name: string
+          unit_factor: number
+          qty: number
+          unit_price_net?: number
+          vat_rate?: number
+          batch_id?: string | null
+        }
+        Update: {
+          id?: string
+          receipt_id?: string
+          catalog_item_id?: string
+          unit_name?: string
+          unit_factor?: number
+          qty?: number
+          unit_price_net?: number
+          vat_rate?: number
+          batch_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "goods_receipt_lines_catalog_item_id_fkey"
+            columns: ["catalog_item_id"]
+            isOneToOne: false
+            referencedRelation: "catalog_items"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "goods_receipt_lines_receipt_id_fkey"
+            columns: ["receipt_id"]
+            isOneToOne: false
+            referencedRelation: "goods_receipts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      goods_receipts: {
+        Row: {
+          id: string
+          no: number
+          location_id: string
+          supplier_id: string | null
+          supplier_name: string | null
+          invoice_no: string | null
+          received_on: string
+          note: string | null
+          total_net: number
+          total_gross: number
+          created_by: string | null
+          created_by_name: string | null
+          created_at: string
+          voided_at: string | null
+          voided_by: string | null
+          void_reason: string | null
+        }
+        Insert: {
+          id?: string
+          no?: never
+          location_id: string
+          supplier_id?: string | null
+          supplier_name?: string | null
+          invoice_no?: string | null
+          received_on?: string
+          note?: string | null
+          total_net?: number
+          total_gross?: number
+          created_by?: string | null
+          created_by_name?: string | null
+          created_at?: string
+          voided_at?: string | null
+          voided_by?: string | null
+          void_reason?: string | null
+        }
+        Update: {
+          id?: string
+          no?: never
+          location_id?: string
+          supplier_id?: string | null
+          supplier_name?: string | null
+          invoice_no?: string | null
+          received_on?: string
+          note?: string | null
+          total_net?: number
+          total_gross?: number
+          created_by?: string | null
+          created_by_name?: string | null
+          created_at?: string
+          voided_at?: string | null
+          voided_by?: string | null
+          void_reason?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "goods_receipts_location_id_fkey"
+            columns: ["location_id"]
+            isOneToOne: false
+            referencedRelation: "locations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "goods_receipts_supplier_id_fkey"
+            columns: ["supplier_id"]
+            isOneToOne: false
+            referencedRelation: "suppliers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       item_prices: {
         Row: {
           id: string
@@ -228,6 +366,38 @@ export type Database = {
             columns: ["supplier_id"]
             isOneToOne: false
             referencedRelation: "suppliers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      item_units: {
+        Row: {
+          id: string
+          catalog_item_id: string
+          name: string
+          factor: number
+          sort: number
+        }
+        Insert: {
+          id?: string
+          catalog_item_id: string
+          name: string
+          factor: number
+          sort?: number
+        }
+        Update: {
+          id?: string
+          catalog_item_id?: string
+          name?: string
+          factor?: number
+          sort?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "item_units_catalog_item_id_fkey"
+            columns: ["catalog_item_id"]
+            isOneToOne: false
+            referencedRelation: "catalog_items"
             referencedColumns: ["id"]
           },
         ]
@@ -330,6 +500,7 @@ export type Database = {
           contact_person: string | null
           phone: string | null
           delivery_notes: string | null
+          fruitsys_warehouse_id: number | null
         }
         Insert: {
           id?: string
@@ -344,6 +515,7 @@ export type Database = {
           contact_person?: string | null
           phone?: string | null
           delivery_notes?: string | null
+          fruitsys_warehouse_id?: number | null
         }
         Update: {
           id?: string
@@ -358,6 +530,7 @@ export type Database = {
           contact_person?: string | null
           phone?: string | null
           delivery_notes?: string | null
+          fruitsys_warehouse_id?: number | null
         }
         Relationships: [
         ]
@@ -1092,6 +1265,107 @@ export type Database = {
           },
         ]
       }
+      stocktake_lines: {
+        Row: {
+          stocktake_id: string
+          catalog_item_id: string
+          expected_qty: number
+          counted_qty: number | null
+          unit_price: number | null
+          counted_at: string | null
+          counted_by_name: string | null
+        }
+        Insert: {
+          stocktake_id: string
+          catalog_item_id: string
+          expected_qty?: number
+          counted_qty?: number | null
+          unit_price?: number | null
+          counted_at?: string | null
+          counted_by_name?: string | null
+        }
+        Update: {
+          stocktake_id?: string
+          catalog_item_id?: string
+          expected_qty?: number
+          counted_qty?: number | null
+          unit_price?: number | null
+          counted_at?: string | null
+          counted_by_name?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stocktake_lines_catalog_item_id_fkey"
+            columns: ["catalog_item_id"]
+            isOneToOne: false
+            referencedRelation: "catalog_items"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "stocktake_lines_stocktake_id_fkey"
+            columns: ["stocktake_id"]
+            isOneToOne: false
+            referencedRelation: "stocktakes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      stocktakes: {
+        Row: {
+          id: string
+          no: number
+          location_id: string
+          status: string
+          note: string | null
+          started_at: string
+          started_by: string | null
+          started_by_name: string | null
+          closed_at: string | null
+          closed_by: string | null
+          closed_by_name: string | null
+          value_expected: number | null
+          value_counted: number | null
+        }
+        Insert: {
+          id?: string
+          no?: never
+          location_id: string
+          status?: string
+          note?: string | null
+          started_at?: string
+          started_by?: string | null
+          started_by_name?: string | null
+          closed_at?: string | null
+          closed_by?: string | null
+          closed_by_name?: string | null
+          value_expected?: number | null
+          value_counted?: number | null
+        }
+        Update: {
+          id?: string
+          no?: never
+          location_id?: string
+          status?: string
+          note?: string | null
+          started_at?: string
+          started_by?: string | null
+          started_by_name?: string | null
+          closed_at?: string | null
+          closed_by?: string | null
+          closed_by_name?: string | null
+          value_expected?: number | null
+          value_counted?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stocktakes_location_id_fkey"
+            columns: ["location_id"]
+            isOneToOne: false
+            referencedRelation: "locations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       suppliers: {
         Row: {
           id: string
@@ -1101,6 +1375,11 @@ export type Database = {
           is_active: boolean
           created_at: string
           updated_at: string
+          fruitsys_id: number | null
+          tax_no: string | null
+          email: string | null
+          phone: string | null
+          address: string | null
         }
         Insert: {
           id?: string
@@ -1110,6 +1389,11 @@ export type Database = {
           is_active?: boolean
           created_at?: string
           updated_at?: string
+          fruitsys_id?: number | null
+          tax_no?: string | null
+          email?: string | null
+          phone?: string | null
+          address?: string | null
         }
         Update: {
           id?: string
@@ -1119,6 +1403,11 @@ export type Database = {
           is_active?: boolean
           created_at?: string
           updated_at?: string
+          fruitsys_id?: number | null
+          tax_no?: string | null
+          email?: string | null
+          phone?: string | null
+          address?: string | null
         }
         Relationships: [
         ]
@@ -1152,6 +1441,16 @@ export type Database = {
     }
     Views: { [_ in never]: never }
     Functions: {
+      _can_stock: {
+        Args: {
+          p_loc: string
+        }
+        Returns: boolean
+      }
+      _my_name: {
+        Args: never
+        Returns: string
+      }
       add_batch: {
         Args: {
           p_loc: string
@@ -1334,6 +1633,12 @@ export type Database = {
         Args: never
         Returns: Database["ordering"]["Enums"]["user_role"]
       }
+      post_goods_receipt: {
+        Args: {
+          p: Json
+        }
+        Returns: string
+      }
       receive_items: {
         Args: {
           p_item_ids: string[]
@@ -1430,6 +1735,34 @@ export type Database = {
         }
         Returns: number
       }
+      stocktake_cancel: {
+        Args: {
+          p_id: string
+        }
+        Returns: undefined
+      }
+      stocktake_close: {
+        Args: {
+          p_id: string
+          p_zero_uncounted?: boolean
+        }
+        Returns: Json
+      }
+      stocktake_count: {
+        Args: {
+          p_id: string
+          p_item: string
+          p_qty: number
+        }
+        Returns: undefined
+      }
+      stocktake_start: {
+        Args: {
+          p_loc: string
+          p_note?: string
+        }
+        Returns: string
+      }
       submit_order: {
         Args: {
           p_location: string
@@ -1468,6 +1801,13 @@ export type Database = {
           p_qty: number
         }
         Returns: Json
+      }
+      void_goods_receipt: {
+        Args: {
+          p_id: string
+          p_reason: string
+        }
+        Returns: undefined
       }
     }
     Enums: {

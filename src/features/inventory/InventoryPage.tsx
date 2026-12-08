@@ -14,6 +14,7 @@ import { todayISO } from '@/lib/dates'
 import { Badge, Button, Card, Empty, Input, PageHeader, Segmented, Select, Skeleton } from '@/ui/primitives'
 import type { CatalogItem } from '@/lib/types'
 import { CountSheet, type StockItem } from './CountSheet'
+import { StocktakeSession, StocktakeStart } from './StocktakePanel'
 
 export default function InventoryPage() {
   const { t } = useI18n()
@@ -81,14 +82,30 @@ function Stocktake() {
   const countedN = items.filter(i => counted[i.spec.id]).length
   const current = editing ? items.find(i => i.spec.id === editing) ?? null : null
 
+  const openKey = [...QK.stocktake, 'open', locId]
+  const openSt = useQuery({ queryKey: openKey, enabled: !!locId, queryFn: () => api.getOpenStocktake(locId) })
+  useLiveQueries(['stocktakes'], [openKey])
+  const storage = useMemo(() => new Map(items.map(i => [i.spec.id, i.storage])), [items])
+  const locPicker = anyLoc ? (
+    <Select value={locId} onChange={e => { setPicked(e.target.value); setCounted({}) }} aria-label={t('common.location')}>
+      {(locations.data ?? []).map(l => <option key={l.id} value={l.id}>{l.name_en}{l.is_central ? ` (${t('common.kitchen')})` : ''}</option>)}
+    </Select>
+  ) : <b>{loc?.name_en}</b>
+
+  if (openSt.data) {
+    return (
+      <>
+        {anyLoc && <div className="toolbar">{locPicker}</div>}
+        <StocktakeSession st={openSt.data} locName={loc?.name_en || ''} storage={storage} />
+      </>
+    )
+  }
+
   return (
     <>
+      {locId && <StocktakeStart locId={locId} locName={loc?.name_en || ''} storage={storage} />}
       <div className="toolbar wrap">
-        {anyLoc ? (
-          <Select value={locId} onChange={e => { setPicked(e.target.value); setCounted({}) }} aria-label={t('common.location')}>
-            {(locations.data ?? []).map(l => <option key={l.id} value={l.id}>{l.name_en}{l.is_central ? ` (${t('common.kitchen')})` : ''}</option>)}
-          </Select>
-        ) : <b>{loc?.name_en}</b>}
+        {locPicker}
         <div className="search grow">
           <Search size={18} aria-hidden />
           <Input type="search" placeholder={t('inv.search')} value={q} onChange={e => setQ(e.target.value)} />

@@ -21,6 +21,12 @@ export function huf(n: number): string {
   return new Intl.NumberFormat('hu-HU', { maximumFractionDigits: 0 }).format(Math.round(n)) + ' Ft'
 }
 
+/** Price per small unit (e.g. per gram): keeps decimals when the amount is small. */
+export function hufUnit(n: number): string {
+  const d = Math.abs(n) >= 100 ? 0 : Math.abs(n) >= 1 ? 1 : 3
+  return new Intl.NumberFormat('hu-HU', { maximumFractionDigits: d }).format(n) + ' Ft'
+}
+
 export function fmtDate(d: string | Date | null | undefined): string {
   if (!d) return '—'
   const date = typeof d === 'string' && d.length === 10 ? new Date(d + 'T12:00:00Z') : new Date(d)
