@@ -9,7 +9,8 @@ import { useLiveQueries } from '@/lib/query'
 import { QK, useAction } from '@/lib/useAction'
 import { fmtDate, fmtDateTime, num, qtyUnit } from '@/lib/format'
 import { useFeedback } from '@/ui/feedback'
-import { Button, Card, Empty, PageHeader, Select, Skeleton } from '@/ui/primitives'
+import { Button, Card, Empty, PageHeader, Segmented, Select, Skeleton } from '@/ui/primitives'
+import { SupplierDeliveries } from './SupplierDeliveries'
 
 export default function ReceivingPage() {
   const { t } = useI18n()
@@ -18,6 +19,7 @@ export default function ReceivingPage() {
   const locations = useLocations()
   const anyLoc = can('inventory.anyLocation')
   const [picked, setPicked] = useState('')
+  const [tab, setTab] = useState<'supplier' | 'kitchen'>('supplier')
   const locs = locations.data ?? []
   const locId = anyLoc ? (picked || locationId || locs.find(l => !l.is_central)?.id || '') : (locationId || '')
   const loc = locs.find(l => l.id === locId)
@@ -41,18 +43,20 @@ export default function ReceivingPage() {
     <div className="page">
       <PageHeader
         title={t('recv.title')}
-        subtitle={t('recv.subtitle')}
+        subtitle={tab === 'supplier' ? t('gr.subtitle') : t('recv.subtitle')}
         actions={<>
+          <Segmented value={tab} onChange={setTab} options={[{ value: 'supplier', label: t('gr.tabSupplier') }, { value: 'kitchen', label: t('gr.tabKitchen', { n: lines.length + rets.length }) }]} />
           {anyLoc && (
             <Select value={locId} onChange={e => setPicked(e.target.value)} aria-label={t('common.location')}>
               {locs.map(l => <option key={l.id} value={l.id}>{l.name_en}{l.is_central ? ` (${t('common.kitchen')})` : ''}</option>)}
             </Select>
           )}
-          {lines.length > 1 && <Button variant="primary" icon={<CheckCheck size={16} />} loading={isBusy('all')} onClick={receiveAll}>{t('recv.all', { n: lines.length })}</Button>}
+          {tab === 'kitchen' && lines.length > 1 && <Button variant="primary" icon={<CheckCheck size={16} />} loading={isBusy('all')} onClick={receiveAll}>{t('recv.all', { n: lines.length })}</Button>}
         </>}
       />
 
-      {incoming.isPending ? <Skeleton rows={5} /> : !lines.length && !rets.length ? (
+      {tab === 'supplier' ? (locId ? <SupplierDeliveries locId={locId} locName={loc?.name_en || ''} /> : <Skeleton rows={4} />)
+      : incoming.isPending ? <Skeleton rows={5} /> : !lines.length && !rets.length ? (
         <Empty icon={<PackageCheck size={36} />} title={t('recv.nothing')}>{t('recv.nothingHint')}</Empty>
       ) : (
         <div className="stack">

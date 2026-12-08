@@ -10,3 +10,5 @@ export const useCategories = () => useQuery({ queryKey: [...QK.categories, 'acti
 export const useCatalog = () => useQuery({ queryKey: [...QK.catalog, 'active'], queryFn: () => api.listCatalog(), staleTime: LONG })
 export const useCutoff = () => useQuery({ queryKey: QK.cutoff, queryFn: api.getCutoff, staleTime: LONG })
 export const useCompanyInfo = () => useQuery({ queryKey: QK.company, queryFn: api.getCompanyInfo, staleTime: LONG })
+export const useSuppliers = () => useQuery({ queryKey: [...QK.suppliers, 'all'], queryFn: api.listSuppliers, staleTime: LONG })
+export const useItemUnits = () => useQuery({ queryKey: QK.units, queryFn: api.listItemUnits, staleTime: LONG })

@@ -632,3 +632,99 @@ function compressImage(file: File, maxDim = 1200, quality = 0.8): Promise<Blob> 
     img.src = url
   })
 }
+
+// ---- supplier deliveries & stocktakes (011) -----------------------------------------------------
+
+export type ItemUnit = { id: string; catalog_item_id: string; name: string; factor: number; sort: number }
+
+export async function listItemUnits(): Promise<ItemUnit[]> {
+  const out: ItemUnit[] = []
+  // more than 1000 rows: page through
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase.from('item_units').select('id, catalog_item_id, name, factor, sort')
+      .order('catalog_item_id').order('sort').range(from, from + 999)
+    fail(error)
+    out.push(...(data ?? []).map(u => ({ ...u, factor: Number(u.factor) })))
+    if (!data || data.length < 1000) break
+  }
+  return out
+}
+
+export interface ReceiptLineInput {
+  item_id: string; unit_name: string; unit_factor: number; qty: number; unit_price_net: number; vat_rate: number
+}
+export interface ReceiptInput {
+  location_id: string; supplier_id?: string | null; supplier_name?: string | null; invoice_no?: string | null
+  received_on?: string | null; note?: string | null; lines: ReceiptLineInput[]
+}
+export const postGoodsReceipt = (r: ReceiptInput) => rpc('post_goods_receipt', { p: r as unknown as Json })
+export const voidGoodsReceipt = (id: string, reason: string) => rpc('void_goods_receipt', { p_id: id, p_reason: reason })
+
+export type GoodsReceipt = {
+  id: string; no: number; location_id: string; supplier_id: string | null; supplier_name: string | null
+  invoice_no: string | null; received_on: string; note: string | null; total_net: number; total_gross: number
+  created_by_name: string | null; created_at: string; voided_at: string | null; void_reason: string | null
+  lines: { id: string; catalog_item_id: string; unit_name: string; unit_factor: number; qty: number; unit_price_net: number; vat_rate: number }[]
+}
+
+export async function listGoodsReceipts(opts: { locationId?: string | null; since?: string | null; limit?: number } = {}): Promise<GoodsReceipt[]> {
+  let q = supabase.from('goods_receipts')
+    .select('id, no, location_id, supplier_id, supplier_name, invoice_no, received_on, note, total_net, total_gross, created_by_name, created_at, voided_at, void_reason, lines:goods_receipt_lines(id, catalog_item_id, unit_name, unit_factor, qty, unit_price_net, vat_rate)')
+    .order('received_on', { ascending: false }).order('created_at', { ascending: false }).limit(opts.limit ?? 100)
+  if (opts.locationId) q = q.eq('location_id', opts.locationId)
+  if (opts.since) q = q.gte('received_on', opts.since)
+  const { data, error } = await q
+  fail(error)
+  return (data ?? []).map(r => ({
+    ...r, total_net: Number(r.total_net), total_gross: Number(r.total_gross),
+    lines: (r.lines ?? []).map(l => ({ ...l, unit_factor: Number(l.unit_factor), qty: Number(l.qty), unit_price_net: Number(l.unit_price_net), vat_rate: Number(l.vat_rate) })),
+  }))
+}
+
+export type Stocktake = {
+  id: string; no: number; location_id: string; status: 'open' | 'closed' | 'cancelled'; note: string | null
+  started_at: string; started_by_name: string | null; closed_at: string | null; closed_by_name: string | null
+  value_expected: number | null; value_counted: number | null
+}
+export type StocktakeLine = {
+  catalog_item_id: string; expected_qty: number; counted_qty: number | null; unit_price: number | null
+  counted_at: string | null; counted_by_name: string | null
+}
+
+const ST_COLS = 'id, no, location_id, status, note, started_at, started_by_name, closed_at, closed_by_name, value_expected, value_counted'
+const toSt = (s: Record<string, unknown>): Stocktake => ({
+  ...(s as Stocktake),
+  value_expected: s.value_expected == null ? null : Number(s.value_expected),
+  value_counted: s.value_counted == null ? null : Number(s.value_counted),
+})
+
+export async function getOpenStocktake(locationId: string): Promise<Stocktake | null> {
+  const { data, error } = await supabase.from('stocktakes').select(ST_COLS).eq('location_id', locationId).eq('status', 'open').maybeSingle()
+  fail(error)
+  return data ? toSt(data) : null
+}
+
+export async function listStocktakes(locationId: string | null, limit = 30): Promise<Stocktake[]> {
+  let q = supabase.from('stocktakes').select(ST_COLS).neq('status', 'open').order('started_at', { ascending: false }).limit(limit)
+  if (locationId) q = q.eq('location_id', locationId)
+  const { data, error } = await q
+  fail(error)
+  return (data ?? []).map(toSt)
+}
+
+export async function listStocktakeLines(id: string): Promise<StocktakeLine[]> {
+  const { data, error } = await supabase.from('stocktake_lines')
+    .select('catalog_item_id, expected_qty, counted_qty, unit_price, counted_at, counted_by_name').eq('stocktake_id', id)
+  fail(error)
+  return (data ?? []).map(l => ({
+    ...l, expected_qty: Number(l.expected_qty),
+    counted_qty: l.counted_qty == null ? null : Number(l.counted_qty),
+    unit_price: l.unit_price == null ? null : Number(l.unit_price),
+  }))
+}
+
+export const startStocktake = (loc: string, note?: string) => rpc('stocktake_start', { p_loc: loc, p_note: note })
+export const countStocktake = (id: string, item: string, qty: number | null) =>
+  rpc('stocktake_count', { p_id: id, p_item: item, p_qty: qty as number })
+export const closeStocktake = (id: string, zeroUncounted: boolean) => rpc('stocktake_close', { p_id: id, p_zero_uncounted: zeroUncounted })
+export const cancelStocktake = (id: string) => rpc('stocktake_cancel', { p_id: id })
