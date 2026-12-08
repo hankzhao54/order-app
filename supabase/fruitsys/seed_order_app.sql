@@ -33,21 +33,23 @@ create temp table _uf on commit drop as
   from (select name, factor, base_name, count(*) n from fruitsys.units where factor > 0 group by 1,2,3) x
   order by name, n desc;
 
--- factor of unit u expressed in base unit b (null when they measure different things)
-create or replace function pg_temp.rel(u text, b text) returns numeric language sql stable as $f$
-  select case
-    when u = b then 1
-    else (select case when coalesce(uu.root, u) = coalesce(bb.root, b) then coalesce(uu.factor, 1) / coalesce(bb.factor, 1) end
-          from (select 1) one left join _uf uu on uu.name = u left join _uf bb on bb.name = b)
-  end $f$;
+-- factor of each (unit, item base unit) pair seen on documents; null when they measure different things
+create temp table _rel on commit drop as
+  select p.u, p.b, case when p.u = p.b then 1
+    when coalesce(uu.root, p.u) = coalesce(bb.root, p.b) then coalesce(uu.factor, 1) / coalesce(bb.factor, 1) end as r
+  from (select distinct l.unit_name u, i.base_unit b from fruitsys.stock_doc_lines l join fruitsys.ingredients i on i.name = l.ingredient_name) p
+  left join _uf uu on uu.name = p.u left join _uf bb on bb.name = p.b;
 
--- 3a. link existing order-app items with the same name
-update ordering.catalog_items c set fruitsys_id = i.id
-from fruitsys.ingredients i
-where c.fruitsys_id is null
-  and (lower(trim(c.name_hu)) = lower(i.name) or lower(trim(c.name_en)) = lower(i.name))
-  and not exists (select 1 from ordering.catalog_items c2 where c2.fruitsys_id = i.id)
-  and (select count(*) from fruitsys.ingredients i2 where lower(i2.name) = lower(i.name)) = 1;
+-- 3a. link existing order-app items with the same name (only names that are unique in Fruitsys)
+create temp table _uniq on commit drop as
+  select min(id) id, lower(name) lname from fruitsys.ingredients group by lower(name) having count(*) = 1;
+create temp table _link on commit drop as
+  select distinct on (c.id) c.id cid, u.id fid from ordering.catalog_items c
+  join _uniq u on u.lname = lower(trim(c.name_hu)) or u.lname = lower(trim(c.name_en))
+  where c.fruitsys_id is null order by c.id, u.id;
+update ordering.catalog_items c set fruitsys_id = l.fid
+from (select distinct on (fid) cid, fid from _link order by fid, cid) l
+where c.id = l.cid and not exists (select 1 from ordering.catalog_items c2 where c2.fruitsys_id = l.fid);
 
 -- 3b. add the rest as purchased ingredients
 insert into ordering.catalog_items (name_en, name_hu, kind, fruitsys_id, stock_unit, order_unit, vat_rate, is_active)
@@ -61,29 +63,30 @@ where i.name in (select name from _used)
 update ordering.catalog_items c set last_price = p.price, last_price_at = p.at
 from (
   select distinct on (l.ingredient_name) l.ingredient_name name, d.at,
-         l.unit_price_net / nullif(pg_temp.rel(l.unit_name, i.base_unit), 0) price
+         l.unit_price_net / nullif(x.r, 0) price
   from fruitsys.stock_doc_lines l
   join fruitsys.stock_docs d on d.id = l.doc_id and d.type = 'bevetelezes'
   join fruitsys.ingredients i on i.name = l.ingredient_name
-  where l.unit_price_net > 0 and pg_temp.rel(l.unit_name, i.base_unit) is not null
+  join _rel x on x.u = l.unit_name and x.b = i.base_unit
+  where l.unit_price_net > 0 and x.r is not null
   order by l.ingredient_name, d.at desc
 ) p, fruitsys.ingredients i
 where i.name = p.name and c.fruitsys_id = i.id and p.price is not null and c.last_price is null;
 
 -- 4. pack sizes seen on Fruitsys documents
 insert into ordering.item_units (catalog_item_id, name, factor, sort)
-select c.id, x.unit_name, x.factor, x.rn
+select c.id, y.unit_name, y.factor, y.rn
 from (
-  select l.ingredient_name, l.unit_name,
-         pg_temp.rel(l.unit_name, i.base_unit) factor,
+  select l.ingredient_name, l.unit_name, x.r factor,
          row_number() over (partition by l.ingredient_name order by count(*) desc) rn
   from fruitsys.stock_doc_lines l
   join fruitsys.ingredients i on i.name = l.ingredient_name
-  group by l.ingredient_name, l.unit_name, i.base_unit
-) x
-join fruitsys.ingredients i on i.name = x.ingredient_name
+  join _rel x on x.u = l.unit_name and x.b = i.base_unit
+  group by l.ingredient_name, l.unit_name, x.r
+) y
+join fruitsys.ingredients i on i.name = y.ingredient_name
 join ordering.catalog_items c on c.fruitsys_id = i.id and c.kind = 'ingredient'
-where x.factor > 0
+where y.factor > 0
 on conflict (catalog_item_id, name) do nothing;
 
 -- base unit always available
