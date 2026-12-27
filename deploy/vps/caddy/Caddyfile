@@ -1,0 +1,63 @@
+# =============================================================================
+# Caddy 反向代理 —— 单域名自动 HTTPS，五路 Supabase API + 前端 SPA
+# -----------------------------------------------------------------------------
+# {$DOMAIN} 由 compose 从 .env 注入。首次启动向 Let's Encrypt 申请证书（需 80/443 可达）。
+# 路由（handle_path 会剥掉对应前缀后再转发）：
+#   /rest/v1/*      -> PostgREST     (rest:3000)
+#   /auth/v1/*      -> GoTrue        (auth:9999)
+#   /realtime/v1/*  -> Realtime      (realtime:4000；websocket 重写到 /socket，/api 原样)
+#   /storage/v1/*   -> Storage       (storage:5000)
+#   /functions/v1/* -> Edge Runtime  (functions:9000)
+#   其余             -> 前端 SPA (/srv/www/dist)，history 回退 index.html
+# =============================================================================
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	# --- PostgREST ---
+	handle_path /rest/v1/* {
+		reverse_proxy rest:3000
+	}
+
+	# --- GoTrue ---
+	handle_path /auth/v1/* {
+		reverse_proxy auth:9999
+	}
+
+	# --- Realtime ---
+	# 剥掉 /realtime/v1 后：/api/* 原样转发；其余（含 /websocket）重写到 /socket 下。
+	handle_path /realtime/v1/* {
+		@notapi not path /api/*
+		rewrite @notapi /socket{uri}
+		reverse_proxy realtime:4000
+	}
+
+	# --- Storage ---
+	handle_path /storage/v1/* {
+		reverse_proxy storage:5000
+	}
+
+	# --- Edge Functions ---
+	handle_path /functions/v1/* {
+		reverse_proxy functions:9000
+	}
+
+	# --- 前端单页应用 ---
+	handle {
+		root * /srv/www/dist
+		try_files {path} /index.html
+		file_server
+	}
+
+	header {
+		-Server
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}

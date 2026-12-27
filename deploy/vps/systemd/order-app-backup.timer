@@ -1,0 +1,16 @@
+# =============================================================================
+# order-app-backup.timer —— 每日 05:15 (Europe/Budapest) 触发备份
+# -----------------------------------------------------------------------------
+# OnCalendar 带时区后缀（systemd v242+），不依赖系统本地时区。
+# =============================================================================
+[Unit]
+Description=每日 05:15 (Europe/Budapest) 触发 Order App v2 加密备份
+
+[Timer]
+OnCalendar=*-*-* 05:15:00 Europe/Budapest
+Persistent=true
+RandomizedDelaySec=120
+Unit=order-app-backup.service
+
+[Install]
+WantedBy=timers.target

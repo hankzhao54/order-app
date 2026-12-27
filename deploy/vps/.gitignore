@@ -1,0 +1,9 @@
+# 机密与运行时数据，切勿提交
+.env
+secrets/
+volumes/
+www/
+backups/
+bin/
+*.age
+age-key.txt
