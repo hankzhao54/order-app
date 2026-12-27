@@ -1,0 +1,23 @@
+# =============================================================================
+# order-app-backup.service —— 每日加密备份（由 order-app-backup.timer 触发）
+# -----------------------------------------------------------------------------
+# 部署目录为 /opt/order-app/deploy/vps。若实际路径不同，请同步改
+# WorkingDirectory / ExecStart。
+# =============================================================================
+[Unit]
+Description=Order App v2 每日加密备份（pg_dump + age，可选 R2）
+After=network-online.target docker.service
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=TZ=Europe/Budapest
+WorkingDirectory=/opt/order-app/deploy/vps
+ExecStart=/usr/bin/env bash /opt/order-app/deploy/vps/scripts/backup.sh
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=3600
+
+[Install]
+WantedBy=multi-user.target
