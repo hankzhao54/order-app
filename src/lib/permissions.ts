@@ -6,12 +6,12 @@ export type Capability =
   | 'order' | 'order.anyLocation' | 'buy.request' | 'buy.work' | 'kitchen' | 'labels'
   | 'dispatch' | 'dispatch.bulk' | 'inventory' | 'inventory.anyLocation' | 'inventory.overview'
   | 'receiving' | 'reports' | 'history' | 'history.all' | 'catalog' | 'catalog.prices' | 'admin'
-  | 'recipes' | 'recipes.edit' | 'recipes.manage'
+  | 'recipes' | 'recipes.edit' | 'recipes.manage' | 'analytics'
 
 const CAPS: Record<Role, Capability[]> = {
   // stores no longer confirm deliveries in the app — the signed delivery note is the record (010)
   restaurant_orderer: ['order', 'buy.request', 'history', 'recipes'],
-  store_manager: ['order', 'buy.request', 'history', 'inventory', 'receiving', 'catalog', 'recipes'],
+  store_manager: ['order', 'buy.request', 'history', 'inventory', 'receiving', 'catalog', 'recipes', 'analytics'],
   bar_staff: ['inventory', 'receiving', 'recipes'],
   chef: ['recipes', 'recipes.edit'],
   kitchen_staff: ['recipes'],
@@ -19,12 +19,12 @@ const CAPS: Record<Role, Capability[]> = {
   kitchen_manager: [
     'order', 'order.anyLocation', 'buy.request', 'buy.work', 'kitchen', 'labels', 'dispatch', 'dispatch.bulk',
     'inventory', 'inventory.anyLocation', 'inventory.overview', 'receiving', 'reports', 'history', 'history.all',
-    'recipes', 'recipes.edit', 'recipes.manage',
+    'recipes', 'recipes.edit', 'recipes.manage', 'analytics',
   ],
   admin: [
     'order', 'order.anyLocation', 'buy.request', 'buy.work', 'kitchen', 'labels', 'dispatch', 'dispatch.bulk',
     'inventory', 'inventory.anyLocation', 'inventory.overview', 'receiving', 'reports', 'history', 'history.all',
-    'catalog', 'catalog.prices', 'admin', 'recipes', 'recipes.edit', 'recipes.manage',
+    'catalog', 'catalog.prices', 'admin', 'recipes', 'recipes.edit', 'recipes.manage', 'analytics',
   ],
 }
 
@@ -52,6 +52,7 @@ export const NAV: NavItem[] = [
   { to: '/labels', key: 'nav.labels', cap: 'labels', icon: 'labels' },
   { to: '/history', key: 'nav.history', cap: 'history', icon: 'history' },
   { to: '/reports', key: 'nav.reports', cap: 'reports', icon: 'reports' },
+  { to: '/analytics', key: 'nav.analytics', cap: 'analytics', icon: 'analytics' },
   { to: '/admin/catalog', key: 'nav.catalog', cap: 'catalog', icon: 'catalog' },
   { to: '/admin/suppliers', key: 'nav.suppliers', cap: 'admin', icon: 'suppliers' },
   { to: '/admin/locations', key: 'nav.locations', cap: 'admin', icon: 'locations' },

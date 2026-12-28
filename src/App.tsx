@@ -27,6 +27,7 @@ const LocationsPage = lazy(() => import('./features/admin/LocationsPage'))
 const UsersPage = lazy(() => import('./features/admin/UsersPage'))
 const AuditPage = lazy(() => import('./features/admin/AuditPage'))
 const SettingsPage = lazy(() => import('./features/admin/SettingsPage'))
+const AnalyticsPage = lazy(() => import('./features/analytics/AnalyticsPage'))
 const RecipesPage = lazy(() => import('./features/recipes/RecipesPage'))
 const RecipeDetailPage = lazy(() => import('./features/recipes/RecipeDetailPage'))
 const RecipeEditPage = lazy(() => import('./features/recipes/RecipeEditPage'))
@@ -86,6 +87,7 @@ export function App() {
       <Route path="/label/:id" element={<Guard cap="labels" bare><LabelPrintPage /></Guard>} />
       <Route path="/history" element={<Guard cap="history"><HistoryPage /></Guard>} />
       <Route path="/reports" element={<Guard cap="reports"><ReportsPage /></Guard>} />
+      <Route path="/analytics" element={<Guard cap="analytics"><AnalyticsPage /></Guard>} />
       <Route path="/admin" element={<Guard cap="admin"><DashboardPage /></Guard>} />
       <Route path="/admin/catalog" element={<Guard cap="catalog"><CatalogPage /></Guard>} />
       <Route path="/admin/suppliers" element={<Guard cap="admin"><SuppliersPage /></Guard>} />

@@ -1,0 +1,93 @@
+// Page-local strings for the Analytics dashboards, so we don't have to grow the global MessageKey
+// union (and keep every dict in lock-step). Falls back to English for any missing translation.
+import type { Lang } from '@/lib/i18n'
+
+type Dict = Record<string, string>
+
+const en: Dict = {
+  title: 'Analytics',
+  tabOverview: 'Overview & margin', tabSales: 'Sales', tabPurchasing: 'Purchasing & cost', tabInventory: 'Inventory & data health',
+  net: 'Nettó (ex-VAT)', gross: 'Bruttó (incl. VAT)',
+  group: 'Group', byStore: 'By store', allStores: 'All stores',
+  core5: 'Core 5', all11: 'All 11',
+  r30: '30 days', r90: '90 days', r12m: '12 months', all: 'All history',
+  // overview KPIs
+  revenue: 'Revenue', vsPrev: 'vs prev', receipts: 'Receipts', avgCheck: 'Avg check', guests: 'Guests',
+  stornoRate: 'Storno rate', purchases: 'Purchases (goods in)', foodCost: 'Food cost %',
+  foodCostHint: 'Goods purchased ÷ net revenue (operator ratio, group level)',
+  store: 'Store', externalPos: 'external POS — reference only',
+  // sales
+  salesTrend: 'Revenue trend', byDay: 'Day', byWeek: 'Week', byMonth: 'Month',
+  storeCompare: 'Store comparison', topItems: 'Best sellers', hourly: 'By hour of day', qty: 'Qty',
+  // purchasing
+  purchTrend: 'Monthly goods-in (net)', suppliers: 'Top suppliers', priceAlerts: 'Price-rise alerts',
+  ingredient: 'Ingredient', lastPrice: 'Last price', prevPrice: 'Prev', chg: 'Δ last', vs90: 'Δ vs 90d avg',
+  noAlerts: 'No price spikes over threshold',
+  // inventory
+  stockValue: 'Stock valuation', asOf: 'as of', byWarehouse: 'By warehouse', byGroup: 'By group',
+  movements: 'Stock movements (12m, net value)', negative: 'negative lines',
+  problems: 'Problem items', audit: 'Daily audit R1–R4', rule: 'Rule', subject: 'Subject', detail: 'Detail',
+  severity: 'Severity', value: 'Value', kind: 'Issue', noProblems: 'No problems flagged',
+  // dq kinds
+  huge_unit_value: 'Sky-high line value', negative_stock: 'Negative stock',
+  unit_price_suspect: 'Suspect unit price', sold_without_recipe: 'On menu, no recipe/cost', receipt_imbalance: 'Receipt does not add up',
+  empty: 'No data for this range',
+}
+
+const hu: Dict = {
+  title: 'Elemzés',
+  tabOverview: 'Áttekintés & árrés', tabSales: 'Értékesítés', tabPurchasing: 'Beszerzés & költség', tabInventory: 'Készlet & adatellenőrzés',
+  net: 'Nettó', gross: 'Bruttó',
+  group: 'Csoport', byStore: 'Üzletenként', allStores: 'Összes üzlet',
+  core5: '5 fő raktár', all11: 'Mind a 11',
+  r30: '30 nap', r90: '90 nap', r12m: '12 hónap', all: 'Teljes',
+  revenue: 'Bevétel', vsPrev: 'előzőhöz', receipts: 'Nyugták', avgCheck: 'Átlagkosár', guests: 'Vendégek',
+  stornoRate: 'Storno arány', purchases: 'Beszerzés', foodCost: 'Alapanyag-költség %',
+  foodCostHint: 'Beszerzés ÷ nettó bevétel (üzleti mutató, csoportszint)',
+  store: 'Üzlet', externalPos: 'külső POS — csak tájékoztató',
+  salesTrend: 'Bevétel trend', byDay: 'Nap', byWeek: 'Hét', byMonth: 'Hónap',
+  storeCompare: 'Üzletek összehasonlítása', topItems: 'Legkelendőbb', hourly: 'Óránkénti bontás', qty: 'Db',
+  purchTrend: 'Havi beszerzés (nettó)', suppliers: 'Top beszállítók', priceAlerts: 'Áremelkedés riasztások',
+  ingredient: 'Alapanyag', lastPrice: 'Utolsó ár', prevPrice: 'Előző', chg: 'Δ utolsó', vs90: 'Δ 90n átlag',
+  noAlerts: 'Nincs küszöb feletti áremelkedés',
+  stockValue: 'Készletérték', asOf: 'eszerint', byWarehouse: 'Raktáranként', byGroup: 'Csoportonként',
+  movements: 'Készletmozgások (12h, nettó)', negative: 'negatív sor',
+  problems: 'Problémás tételek', audit: 'Napi ellenőrzés R1–R4', rule: 'Szabály', subject: 'Tárgy', detail: 'Részlet',
+  severity: 'Súlyosság', value: 'Érték', kind: 'Hiba', noProblems: 'Nincs megjelölt probléma',
+  huge_unit_value: 'Irreális soron érték', negative_stock: 'Negatív készlet',
+  unit_price_suspect: 'Gyanús egységár', sold_without_recipe: 'Menün, recept/költség nélkül', receipt_imbalance: 'Nyugta nem stimmel',
+  empty: 'Nincs adat ebben az időszakban',
+}
+
+const zh: Dict = {
+  title: '经营分析',
+  tabOverview: '总览与门店毛利', tabSales: '营业与销售', tabPurchasing: '采购与成本', tabInventory: '库存对账与数据体检',
+  net: '净额 Nettó（不含税）', gross: '总额 Bruttó（含税）',
+  group: '集团合并', byStore: '单店', allStores: '全部门店',
+  core5: '核心 5 仓', all11: '全部 11 仓',
+  r30: '30 天', r90: '90 天', r12m: '12 个月', all: '全部历史',
+  revenue: '营业额', vsPrev: '较上期', receipts: '小票数', avgCheck: '客单价', guests: '客流',
+  stornoRate: 'Storno 退单率', purchases: '采购进货额', foodCost: '食材成本率',
+  foodCostHint: '进货额 ÷ 净营收（经营口径，集团层面）',
+  store: '门店', externalPos: '外部 POS · 仅供参考',
+  salesTrend: '营收趋势', byDay: '日', byWeek: '周', byMonth: '月',
+  storeCompare: '门店对比', topItems: '畅销菜 Top', hourly: '时段分布', qty: '数量',
+  purchTrend: '月度进货额（净）', suppliers: '供应商占比 Top', priceAlerts: '涨价预警榜',
+  ingredient: '原料', lastPrice: '最新价', prevPrice: '上次', chg: 'Δ 环比', vs90: 'Δ 对比90日均',
+  noAlerts: '无超阈值涨价',
+  stockValue: '库存估值', asOf: '截至', byWarehouse: '按仓库', byGroup: '按品类',
+  movements: '库存变动（12月·净值）', negative: '负库存行',
+  problems: '问题物料清单', audit: '每日审计 R1–R4', rule: '规则', subject: '对象', detail: '详情',
+  severity: '等级', value: '金额/数量', kind: '问题', noProblems: '未发现问题',
+  huge_unit_value: '单行天价估值', negative_stock: '负库存',
+  unit_price_suspect: '可疑单价（疑单位错配）', sold_without_recipe: '在售缺配方/成本', receipt_imbalance: '小票金额不平',
+  empty: '该区间暂无数据',
+}
+
+const DICTS: Record<Lang, Dict> = { en, hu, zh }
+
+export function useL(lang: Lang) {
+  const dict = DICTS[lang] ?? en
+  return (k: string) => dict[k] ?? en[k] ?? k
+}
+export type L = (k: string) => string

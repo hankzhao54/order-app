@@ -1,0 +1,94 @@
+// Analytics dashboards read the `analytics` schema RPCs. Those are SECURITY DEFINER and enforce
+// the same rule as the rest of the app: admins see every store/warehouse, everyone else only their
+// own location. All money is integer HUF (Ft). p_net=true → Nettó (ex-VAT, the default), false → Bruttó.
+import { supabase } from './supabase'
+
+// The typed client is bound to `ordering`; analytics RPCs are untyped here, so go through a thin,
+// cast wrapper (same trick api.ts uses for rpc()).
+async function arpc<T>(fn: string, args?: Record<string, unknown>): Promise<T> {
+  const client = (supabase.schema as unknown as (s: string) => {
+    rpc: (f: string, a?: unknown) => Promise<{ data: unknown; error: { message: string } | null }>
+  })('analytics')
+  const { data, error } = await client.rpc(fn, args)
+  if (error) throw new Error(error.message)
+  return data as T
+}
+
+const d = (v?: string | null) => (v && v.length ? v : null)
+
+// ---- shapes (mirror the jsonb the RPCs return) ---------------------------------------------------
+export interface ScopeWarehouse {
+  fruitsys_warehouse_id: number; warehouse_name: string
+  include_in_analytics: boolean; is_external_pos: boolean; is_central_kitchen: boolean
+}
+export interface ScopeRestaurant { fruitsys_restaurant_id: number; restaurant_name: string }
+export interface ScopeInfo {
+  is_admin: boolean; min_date: string; max_date: string
+  warehouses: ScopeWarehouse[]; restaurants: ScopeRestaurant[]
+}
+
+export interface OverviewKpis {
+  revenue: number; revenue_prev: number; revenue_delta_pct: number | null
+  receipts: number; avg_check: number | null; guests: number
+  storno_rate: number | null; purchases: number
+  food_cost_pct: number | null; food_cost_light: 'green' | 'amber' | 'red' | 'na'
+}
+export interface OverviewStore {
+  store: string; restaurant_id: number; revenue: number; receipts: number
+  storno: number; guests: number; avg_check: number | null
+}
+export interface Overview { from: string; to: string; net: boolean; kpis: OverviewKpis; stores: OverviewStore[] }
+
+export interface TrendPoint { bucket: string; revenue: number; receipts: number; guests: number }
+export interface SalesTrend { from: string; to: string; bucket: string; series: TrendPoint[] }
+
+export interface TopItem { item: string; qty: number; gross: number; lines: number }
+export interface HourPoint { hour: number; receipts: number; gross: number }
+
+export interface PriceAlert {
+  ingredient_name: string; unit_name: string | null; last_price: number; prev_price: number | null
+  pct_change: number | null; avg90: number | null; pct_vs_avg90: number | null; last_at: string; severity: 'P1' | 'P2'
+}
+export interface SupplierRow { supplier_name: string; net: number; docs: number }
+export interface Purchasing {
+  from: string; to: string
+  trend: { business_month: string; net: number; docs: number }[]
+  suppliers: SupplierRow[]; alerts: PriceAlert[]
+}
+
+export interface WarehouseVal { warehouse_id: number; warehouse_name: string | null; value: number; lines: number; negative_lines: number }
+export interface GroupVal { group_name: string; value: number; lines: number }
+export interface MovementRow { type: string; value_net: number; docs: number }
+export interface InventoryOverview {
+  snapshot_date: string; total_value: number
+  by_warehouse: WarehouseVal[]; by_group: GroupVal[]; movements: MovementRow[]
+}
+
+export interface DqRow {
+  severity: 'P0' | 'P1' | 'P2'; kind: string; entity_type: string; label: string
+  warehouse_id: number | null; restaurant_id: number | null; value: number | null
+  detail: Record<string, unknown>; business_date: string | null
+}
+export interface DqList { counts: Partial<Record<'P0' | 'P1' | 'P2', number>>; rows: DqRow[] }
+
+export interface AuditCheck { rule: string; title: string; subject: string; severity: string; detail: string }
+export interface Audit { date: string; checks: AuditCheck[] }
+
+// ---- calls ---------------------------------------------------------------------------------------
+export const getScopeInfo = () => arpc<ScopeInfo>('scope_info')
+export const getOverview = (p: { from?: string; to?: string; net: boolean }) =>
+  arpc<Overview>('overview', { p_from: d(p.from), p_to: d(p.to), p_net: p.net })
+export const getSalesTrend = (p: { from?: string; to?: string; bucket: string; net: boolean }) =>
+  arpc<SalesTrend>('sales_trend', { p_from: d(p.from), p_to: d(p.to), p_bucket: p.bucket, p_net: p.net })
+export const getTopItems = (p: { from?: string; to?: string; limit?: number }) =>
+  arpc<{ from: string; to: string; items: TopItem[] }>('top_items', { p_from: d(p.from), p_to: d(p.to), p_limit: p.limit ?? 20 })
+export const getHourly = (p: { from?: string; to?: string }) =>
+  arpc<{ from: string; to: string; hours: HourPoint[] }>('hourly', { p_from: d(p.from), p_to: d(p.to) })
+export const getPurchasing = (p: { from?: string; to?: string }) =>
+  arpc<Purchasing>('purchasing', { p_from: d(p.from), p_to: d(p.to) })
+export const getInventory = (p: { all?: boolean }) =>
+  arpc<InventoryOverview>('inventory_overview', { p_all: !!p.all })
+export const getDqList = (p: { severity?: string | null }) =>
+  arpc<DqList>('dq_list', { p_severity: d(p.severity) })
+export const getAudit = (p: { date?: string }) =>
+  arpc<Audit>('audit', { p_date: d(p.date) })
