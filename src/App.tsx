@@ -88,7 +88,7 @@ export function App() {
       <Route path="/history" element={<Guard cap="history"><HistoryPage /></Guard>} />
       <Route path="/reports" element={<Guard cap="reports"><ReportsPage /></Guard>} />
       <Route path="/analytics" element={<Guard cap="analytics"><AnalyticsPage /></Guard>} />
-      <Route path="/admin" element={<Guard cap="admin"><DashboardPage /></Guard>} />
+      <Route path="/admin" element={<Guard cap="kitchenops"><DashboardPage /></Guard>} />
       <Route path="/admin/catalog" element={<Guard cap="catalog"><CatalogPage /></Guard>} />
       <Route path="/admin/suppliers" element={<Guard cap="admin"><SuppliersPage /></Guard>} />
       <Route path="/admin/locations" element={<Guard cap="admin"><LocationsPage /></Guard>} />

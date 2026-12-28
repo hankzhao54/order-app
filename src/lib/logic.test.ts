@@ -32,11 +32,11 @@ describe('permissions', () => {
     expect(can(null, 'order')).toBe(false)
   })
   it('sends each role to a page it can open', () => {
-    const paths: Record<string, string> = { '/admin': 'admin', '/kitchen': 'kitchen', '/dispatch': 'dispatch', '/inventory': 'inventory', '/order': 'order', '/analytics': 'analytics', '/recipes': 'recipes' }
+    const paths: Record<string, string> = { '/admin': 'kitchenops', '/kitchen': 'kitchen', '/dispatch': 'dispatch', '/inventory': 'inventory', '/order': 'order', '/analytics': 'analytics', '/recipes': 'recipes' }
     for (const r of ['admin', 'kitchen_manager', 'driver', 'bar_staff', 'restaurant_orderer', 'store_manager', 'finance_audit'] as const) {
       const home = homeFor(r)
       expect(can(r, paths[home] as never)).toBe(true)
-      expect(navFor(r).some(n => n.to === home)).toBe(true)
+      expect(navFor(r).some(n => n.to.split('?')[0] === home)).toBe(true)
     }
   })
   it('never lists the same page twice', () => {

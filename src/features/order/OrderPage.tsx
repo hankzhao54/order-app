@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
+import { Link } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, ChevronRight, RotateCcw, Search, Star, ShoppingBasket, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, RotateCcw, Search, Star, ShoppingBasket, Truck, X } from 'lucide-react'
 import * as api from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { useI18n, itemName, type Lang, type TFn } from '@/lib/i18n'
@@ -126,6 +127,11 @@ export default function OrderPage() {
               </Select>
             )}
             <Segmented value={tab} onChange={setTab} options={[{ value: 'new', label: t('order.tabNew') }, { value: 'mine', label: t('order.tabMine') }]} />
+            {can('buy.request') && (
+              <Link to="/buy" className="btn btn-ghost btn-sm" aria-label={t('nav.buy')}>
+                <Truck size={16} /><span>{t('nav.buy')}</span>
+              </Link>
+            )}
           </>
         }
       />

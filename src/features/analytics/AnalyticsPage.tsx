@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { Info } from 'lucide-react'
 import { useI18n } from '@/lib/i18n'
@@ -30,7 +31,12 @@ function useRange(scope: an.ScopeInfo | undefined, range: Range) {
 export default function AnalyticsPage() {
   const { lang } = useI18n()
   const L = useL(lang)
-  const [tab, setTab] = useState<Tab>('overview')
+  // Tab lives in the URL (?tab=) so the four Business-decision nav links open the matching
+  // dashboard and the choice survives a refresh.
+  const [params, setParams] = useSearchParams()
+  const raw = params.get('tab') ?? ''
+  const tab: Tab = (['overview', 'sales', 'purchasing', 'inventory'].includes(raw) ? raw : 'overview') as Tab
+  const setTab = (t: Tab) => setParams(prev => { prev.set('tab', t); return prev }, { replace: true })
   const scope = useQuery({ queryKey: ['an', 'scope'], queryFn: an.getScopeInfo })
 
   return (

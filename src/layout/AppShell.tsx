@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { NavLink, useLocation, useNavigate } from 'react-router'
+import { Link, useLocation, useNavigate } from 'react-router'
 import { LogOut, Moon, Sun, Languages, HelpCircle, MoreHorizontal, MapPin, SlidersHorizontal, Eye } from 'lucide-react'
 import { useAuth } from '@/lib/auth'
-import { navFor, navGroupsFor } from '@/lib/permissions'
+import { navFor, navGroupsFor, type NavItem } from '@/lib/permissions'
 import { LANGS, useI18n } from '@/lib/i18n'
 import { NavIcon } from '@/ui/Icon'
 import { Sheet } from '@/ui/Sheet'
@@ -45,6 +45,17 @@ export function AppShell({ children }: { children: ReactNode }) {
   const nav = useNavigate()
   const loc = useLocation()
   useEffect(() => setMore(false), [loc.pathname])
+
+  // Active-state matcher. Analytics tab entries share the /analytics path, so they match on the
+  // ?tab= value instead; /admin matches exactly (its children are separate admin pages).
+  const curTab = new URLSearchParams(loc.search).get('tab') || 'overview'
+  const isActive = (i: NavItem) => {
+    if (i.tab) return loc.pathname === '/analytics' && curTab === i.tab
+    const base = i.to.split('?')[0]
+    if (base === '/admin') return loc.pathname === '/admin'
+    return loc.pathname === base || loc.pathname.startsWith(base + '/')
+  }
+  const linkCls = (base: string, i: NavItem) => `${base}${isActive(i) ? ' active' : ''}`
 
   const isAdmin = role === 'admin'
   const [hidden, setHidden] = useHiddenModules(isAdmin)
@@ -97,10 +108,10 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div key={g.group} className="nav-group">
             <div className="nav-group-head">{t(g.key as MessageKey)}</div>
             {visible.map(i => (
-              <NavLink key={i.to} to={i.to} end={i.to === '/admin'} className="side-link">
+              <Link key={i.to} to={i.to} className={linkCls('side-link', i)}>
                 <NavIcon name={i.icon} />
                 <span>{t(i.key as MessageKey)}</span>
-              </NavLink>
+              </Link>
             ))}
           </div>
         )
@@ -154,10 +165,10 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <nav className="bottom-nav" aria-label="Main">
         {primary.map(i => (
-          <NavLink key={i.to} to={i.to} end={i.to === '/admin'} className="bottom-link">
+          <Link key={i.to} to={i.to} className={linkCls('bottom-link', i)}>
             <NavIcon name={i.icon} size={22} />
             <span>{t(i.key as MessageKey)}</span>
-          </NavLink>
+          </Link>
         ))}
         <button type="button" className="bottom-link" onClick={() => setMore(true)}>
           <MoreHorizontal size={22} />
@@ -169,10 +180,10 @@ export function AppShell({ children }: { children: ReactNode }) {
         {rest.length > 0 && (
           <div className="more-grid">
             {rest.map(i => (
-              <NavLink key={i.to} to={i.to} className="more-link">
+              <Link key={i.to} to={i.to} className={linkCls('more-link', i)} onClick={() => setMore(false)}>
                 <NavIcon name={i.icon} size={22} />
                 <span>{t(i.key as MessageKey)}</span>
-              </NavLink>
+              </Link>
             ))}
           </div>
         )}
