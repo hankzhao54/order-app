@@ -532,13 +532,21 @@
 /* stock + stocktake rows */
 .stock-tab, .count-tab { display: flex; flex-direction: column; gap: 10px; }
 .toggle-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--text-2); font-size: 13px; }
-.inv-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px;
-  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+/* Mobile: name on its own line (full, wrapping, no ellipsis); qty control on the next line. */
+.inv-row { display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 12px 14px;
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); min-height: 0; }
+.inv-row:hover { background: var(--surface); }
 .inv-row > div:first-child { min-width: 0; }
-.inv-row .prod-card-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.inv-row.counted { border-color: color-mix(in srgb, var(--ok) 45%, transparent); background: var(--ok-soft); }
-.recv-line { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
-.recv-line .select, .recv-line .ss { flex: 1; min-width: 0; }
+.inv-row .prod-card-name { white-space: normal; overflow-wrap: anywhere; font-weight: 600; }
+.inv-row .qty-val, .inv-row .qty-box { align-self: flex-start; }
+.inv-row.counted { opacity: 1; border-color: color-mix(in srgb, var(--ok) 45%, transparent); background: var(--ok-soft); }
+/* Wider viewports: name and qty control share a row again. */
+@media (min-width: 620px) {
+  .inv-row { flex-direction: row; align-items: center; justify-content: space-between; }
+  .inv-row .qty-val, .inv-row .qty-box { align-self: center; }
+}
+.recv-line { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.recv-line .select, .recv-line .ss { flex: 1 1 100%; min-width: 0; }
 
 /* searchable select (long catalog lists) */
 .ss { position: relative; }
@@ -547,25 +555,32 @@
 .ss-control:active { background: var(--surface-2); }
 .ss-val { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 560; }
 .ss-val.ss-ph { color: var(--text-3); font-weight: 500; }
-.ss-caret { flex: none; color: var(--text-3); transition: transform 0.15s var(--ease); }
-.ss.open .ss-caret { transform: rotate(180deg); }
-.ss-panel { position: absolute; z-index: 60; left: 0; right: 0; top: calc(100% + 4px);
-  background: var(--surface); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: var(--shadow-lg); overflow: hidden; }
-.ss.up .ss-panel { top: auto; bottom: calc(100% + 4px); }
-.ss-search { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--border); color: var(--text-2); }
-.ss-search input { flex: 1; min-width: 0; border: 0; background: none; color: var(--text); font-size: 15px; }
-.ss-search input:focus { outline: none; }
+.ss-caret { flex: none; color: var(--text-3); }
+/* Full-screen selection page (portalled to <body>; never clipped by a Sheet). */
+body.ss-lock { overflow: hidden; }
+.ss-overlay { position: fixed; inset: 0; z-index: 120; height: 100dvh; display: flex; flex-direction: column;
+  background: var(--surface); }
+.ss-ov-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 12px;
+  border-bottom: 1px solid var(--border); background: var(--surface); padding-top: calc(10px + env(safe-area-inset-top)); }
+.ss-ov-search { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0 12px; min-height: var(--tap);
+  border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); color: var(--text-2); }
+.ss-ov-search input { flex: 1; min-width: 0; border: 0; background: none; color: var(--text); font-size: 16px; }
+.ss-ov-search input:focus { outline: none; }
 .ss-clear { flex: none; border: 0; background: none; color: var(--text-3); display: grid; place-items: center; cursor: pointer; padding: 2px; }
-.ss-list { max-height: 44vh; overflow-y: auto; -webkit-overflow-scrolling: touch; }
-.ss-opt { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 10px 12px; border: 0;
+.ss-ov-close { flex: none; display: grid; place-items: center; width: var(--tap); height: var(--tap);
+  border: 0; background: none; color: var(--text-2); cursor: pointer; }
+.ss-ov-list { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+.ss-opt { display: flex; align-items: flex-start; gap: 10px; width: 100%; text-align: left; padding: 13px 16px; border: 0;
   background: none; color: var(--text); cursor: pointer; border-bottom: 1px solid var(--border); }
 .ss-opt:last-child { border-bottom: 0; }
 .ss-opt:hover, .ss-opt:active { background: var(--surface-2); }
 .ss-opt.on { background: color-mix(in srgb, var(--accent) 10%, var(--surface)); color: var(--accent); }
-.ss-opt-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.ss-opt-label { font-weight: 560; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ss-opt-alt { font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ss-empty { padding: 16px 12px; text-align: center; color: var(--text-3); }
+.ss-opt-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ss-opt-label { font-weight: 580; white-space: normal; overflow-wrap: anywhere; }
+.ss-opt-alt { font-size: 13px; color: var(--text-3); white-space: normal; overflow-wrap: anywhere; }
+.ss-opt-tick { flex: none; margin-top: 2px; }
+.ss-empty { padding: 24px 16px; text-align: center; color: var(--text-3); }
 
 /* SOP reader (read-only recipes) */
 .sop-list, .sop-detail { display: flex; flex-direction: column; gap: 12px; }

@@ -81,15 +81,16 @@ export function ProduceTab({ locationName }: { locationName: string }) {
       // Under-production: completing with less than planned closes the queue line short.
       const ok = await fb.confirm({
         title: t('prod.underTitle'),
-        body: t('prod.underBody', { made: num(total), planned: num(g.total), unit: g.unit }),
+        body: t('prod.underBody', { made: num(total), planned: num(g.total), short: num(g.total - total), unit: g.unit }),
         confirm: t('prod.underConfirm'),
       })
       if (!ok) return
     }
     const ids = g.lines.map(l => l.order_item_id)
     const token = prod.plannedToken(ids)
+    // No success toast here — the "did it print?" sheet is the confirmation, and a toast would cover it.
     const tk = await run(() => prod.produceTicket(token, g.catalogItemId, total, splitQty(total, g.lines)),
-      { id: g.key, success: t('prod.producedOk', { code: '' }) })
+      { id: g.key })
     if (tk) { prod.clearPlannedToken(ids); setQty(q => { const n = { ...q }; delete n[g.key]; return n }); await printTicket(tk as KitchenTicket, false) }
   }
 
@@ -98,7 +99,7 @@ export function ProduceTab({ locationName }: { locationName: string }) {
     const total = Number(adhoc.qty.replace(',', '.'))
     if (!adhoc.item) { fb.toast(t('prod.pickProduct'), 'bad'); return }
     if (!(total > 0)) { fb.toast(t('prod.qtyPositive'), 'bad'); return }
-    const tk = await run(() => prod.produceTicket(adhoc.token, adhoc.item, total), { id: 'adhoc', success: t('prod.producedOk', { code: '' }) })
+    const tk = await run(() => prod.produceTicket(adhoc.token, adhoc.item, total), { id: 'adhoc' })
     if (tk) { const t2 = tk as KitchenTicket; setAdhoc(null); await printTicket(t2, false) }
   }
 
