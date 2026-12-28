@@ -1817,7 +1817,7 @@ export type Database = {
       order_status: "draft" | "submitted" | "in_progress" | "completed" | "cancelled" | "archived"
       order_type: "weekly" | "urgent" | "event" | "procurement"
       procurement_status: "pending" | "bought" | "unavailable"
-      user_role: "restaurant_orderer" | "kitchen_manager" | "admin" | "driver" | "store_manager" | "bar_staff" | "chef" | "kitchen_staff"
+      user_role: "restaurant_orderer" | "kitchen_manager" | "admin" | "driver" | "store_manager" | "bar_staff" | "chef" | "kitchen_staff" | "finance_audit"
     }
     CompositeTypes: { [_ in never]: never }
   }
