@@ -27,7 +27,7 @@ DEFAULT_RESTAURANTS: dict[int, str] = {
     4: "101bao",
 }
 
-# Core display warehouses (all 10 real warehouses are synced; these 5 carry core metadata & external-POS flags)
+# Core display warehouses (matches sync_ops.map_locations: Bistro=2, Tigris=3, Neo=5, TiKk=7, Time Out Market=11)
 DEFAULT_CORE_WAREHOUSES: dict[int, WarehouseConfig] = {
     2: WarehouseConfig(
         fs_warehouse_id=2,
@@ -107,7 +107,7 @@ def _load_dotenv(env_file: str | Path | None) -> dict[str, str]:
 
 @dataclass(slots=True)
 class Settings:
-    """Runtime configuration loaded from environment variables."""
+    """Runtime configuration loaded from environment variables (and optional .env)."""
 
     base_url: str = "https://cloud.fruitsys.hu"
     username: str = ""
@@ -172,10 +172,25 @@ class Settings:
         env_file: str | Path | None = None,
         environ: dict[str, str] | None = None,
     ) -> Settings:
-        """Build Settings from OS environment overlaid on optional .env file."""
-        merged = _load_dotenv(env_file)
+        """Build Settings from OS environment overlaid on .env (auto-loaded from --env-file,
+        FRUITSYS_ENV_FILE, or ./.env in CWD when environ is not explicitly passed).
+        """
         source_env = environ if environ is not None else dict(os.environ)
-        merged.update(source_env)
+        resolved_env_file = env_file
+        if resolved_env_file is None and environ is None:
+            env_hint = source_env.get("FRUITSYS_ENV_FILE")
+            if env_hint:
+                resolved_env_file = env_hint
+            else:
+                cwd_dotenv = Path.cwd() / ".env"
+                if cwd_dotenv.is_file():
+                    resolved_env_file = cwd_dotenv
+
+        merged = _load_dotenv(resolved_env_file)
+        # Non-empty OS env vars override .env file values
+        for k, v in source_env.items():
+            if v != "" or k not in merged:
+                merged[k] = v
 
         core_warehouses = dict(DEFAULT_CORE_WAREHOUSES)
         configured_core_ids = _parse_int_tuple(
@@ -223,12 +238,18 @@ class Settings:
             )
         )
 
+        database_url = (
+            merged.get("DATABASE_URL")
+            or merged.get("FRUITSYS_DATABASE_URL")
+            or ""
+        )
+
         return cls(
             base_url=merged.get("FRUITSYS_BASE_URL", "https://cloud.fruitsys.hu").rstrip("/"),
             username=merged.get("FRUITSYS_USERNAME", ""),
             password=merged.get("FRUITSYS_PASSWORD", ""),
             remember_me=_parse_bool(merged.get("FRUITSYS_REMEMBER_ME"), True),
-            database_url=merged.get("DATABASE_URL", ""),
+            database_url=database_url,
             timezone=merged.get("TZ", "Europe/Budapest"),
             restaurant_ids=_parse_int_tuple(
                 merged.get("FRUITSYS_RESTAURANT_IDS"),

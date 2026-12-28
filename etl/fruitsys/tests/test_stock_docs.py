@@ -1,4 +1,4 @@
-"""Tests for 110-day backdated stock_docs delta detection, masterfilter param, and multi-warehouse lines."""
+"""Tests for 1-based paginated tranzakcio_lista/tetel, 110-day backdating delta, and multi-warehouse lines."""
 
 from __future__ import annotations
 
@@ -11,13 +11,15 @@ import httpx
 from fruitsys_etl.alerts import AlertDispatcher
 from fruitsys_etl.client import FruitSysClient
 from fruitsys_etl.config import Settings
+from fruitsys_etl.endpoints import EndpointRegistry
 from fruitsys_etl.sync import FruitSysSyncRunner, SyncOptions
 from tests.fake_db import InMemoryStore
 from tests.fixtures import AUTHENTICATED_INDEX_HTML
 
 
-def test_110_day_backdating_detector_fetches_only_delta_and_preserves_multi_warehouse_lines() -> None:
+def test_110_day_backdating_detector_1_based_pagination_and_multi_warehouse_lines() -> None:
     run_date = date(2026, 12, 27)
+    lista_pages_seen: list[tuple[int, int]] = []
     tetel_calls: list[int] = []
 
     headers_state = [
@@ -35,8 +37,8 @@ def test_110_day_backdating_detector_fetches_only_delta_and_preserves_multi_ware
             "tranzakciolistaid": 1002,
             "tranzakciotipus": "bevetelezes",
             "szamlaszam": "BEV-1002",
-            "datum": "2026-09-23",  # 95 days ago
-            "raktarid": 11,  # Time Out Market!
+            "datum": "2026-09-23",
+            "raktarid": 11,
             "lezarva": 1,
             "osszeg": "120 000,00",
             "brutto": "152 400,00",
@@ -45,7 +47,7 @@ def test_110_day_backdating_detector_fetches_only_delta_and_preserves_multi_ware
             "tranzakciolistaid": 1003,
             "tranzakciotipus": "atvetelezes",
             "szamlaszam": "AT-1003",
-            "datum": "2026-09-13",  # 105 days ago
+            "datum": "2026-09-13",
             "forras_raktarid": 7,
             "celraktarid": 11,
             "lezarva": 0,
@@ -56,7 +58,7 @@ def test_110_day_backdating_detector_fetches_only_delta_and_preserves_multi_ware
             "tranzakciolistaid": 1004,
             "tranzakciotipus": "bevetelezes",
             "szamlaszam": "BEV-1004",
-            "datum": "2026-09-08",  # 110 days ago
+            "datum": "2026-09-08",
             "raktarid": 3,
             "lezarva": 1,
             "osszeg": "30 000,00",
@@ -138,17 +140,32 @@ def test_110_day_backdating_detector_fetches_only_delta_and_preserves_multi_ware
         if request.url.path == "/raktar/index.php":
             return httpx.Response(200, text=AUTHENTICATED_INDEX_HTML)
         if request.url.path == "/raktar/tranzakcio_lista.php":
-            return httpx.Response(200, json=headers_state)
+            p_idx = int(request.url.params["pageIndex"])
+            p_sz = int(request.url.params["size"])
+            assert p_idx >= 1 and p_sz > 0  # NEVER pageIndex=-1!
+            lista_pages_seen.append((p_idx, p_sz))
+            start = (p_idx - 1) * p_sz
+            return httpx.Response(
+                200,
+                json={"data": headers_state[start : start + p_sz], "total": len(headers_state)},
+            )
         if request.url.path == "/raktar/tranzakcio_tetel.php":
-            # Confirmed real Kendo parameter name from tranzakciok.php!
-            assert request.url.params["pageIndex"] == "-1"
-            assert request.url.params["size"] == "-1"
+            p_idx = int(request.url.params["pageIndex"])
+            p_sz = int(request.url.params["size"])
+            assert p_idx >= 1 and p_sz == 500
             doc_id = int(request.url.params["masterfilter"])
             tetel_calls.append(doc_id)
-            return httpx.Response(200, json=lines_by_doc[doc_id])
+            return httpx.Response(
+                200,
+                json={"data": lines_by_doc[doc_id], "total": len(lines_by_doc[doc_id])},
+            )
         return httpx.Response(404)
 
     settings = Settings(username="ro", password="pw", rate_limit_min_ms=0, rate_limit_max_ms=0)
+    # Use page size 2 to force multi-page 1-based pagination across 4 -> 5 docs!
+    registry = EndpointRegistry()
+    registry.apply_overrides(overrides_dict={"tranzakcio_lista": {"default_params": {"size": 2}}})
+
     store = InMemoryStore()
     client = FruitSysClient(
         base_url=settings.base_url,
@@ -159,14 +176,14 @@ def test_110_day_backdating_detector_fetches_only_delta_and_preserves_multi_ware
         transport=httpx.MockTransport(handler),
         sleep_fn=lambda _: None,
     )
-    runner = FruitSysSyncRunner(settings=settings, client=client, store=store)
+    runner = FruitSysSyncRunner(settings=settings, client=client, store=store, registry=registry)
 
     with client:
         s1 = runner.run(SyncOptions(run_date=run_date, only_stages=frozenset({"stock_docs"})))
+        assert lista_pages_seen == [(1, 2), (2, 2)]
         assert sorted(s1.stock_docs_delta_ids) == [1001, 1002, 1003, 1004]
         assert sorted(tetel_calls) == [1001, 1002, 1003, 1004]
 
-        # Multi-warehouse lines on doc 1002 preserved their distinct warehouse_id & warehouse_name
         assert store.stock_doc_lines[1002][1].fs_warehouse_id == 11
         assert store.stock_doc_lines[1002][1].warehouse_name == "Time Out Market"
         assert store.stock_doc_lines[1002][2].fs_warehouse_id == 7
@@ -174,6 +191,7 @@ def test_110_day_backdating_detector_fetches_only_delta_and_preserves_multi_ware
 
         # Round 2: mutate 3 backdated docs + add 1 new doc; leave 1001 UNCHANGED
         tetel_calls.clear()
+        lista_pages_seen.clear()
         headers_state[1] = {**headers_state[1], "osszeg": "125 000,00"}
         headers_state[2] = {**headers_state[2], "lezarva": 1}
         headers_state[3] = {**headers_state[3], "datum": "2026-09-09"}
@@ -191,6 +209,7 @@ def test_110_day_backdating_detector_fetches_only_delta_and_preserves_multi_ware
         )
 
         s2 = runner.run(SyncOptions(run_date=run_date, only_stages=frozenset({"stock_docs"})))
+        assert lista_pages_seen == [(1, 2), (2, 2), (3, 2)]
         assert sorted(s2.stock_docs_delta_ids) == [1002, 1003, 1004, 1005]
         assert sorted(tetel_calls) == [1002, 1003, 1004, 1005]
         assert store.stock_docs[1002].net_total == Decimal("125000.00")
@@ -227,14 +246,14 @@ def test_stock_doc_line_dq_flags_unit_price_and_bulk_qty_anomalies() -> None:
                         "alapanyagnev": "Szezámolaj",
                         "me": "ml",
                         "mennyiseg": "500,00",
-                        "netto_egysegar": "75,00",  # > 50 Ft/ml -> P0!
+                        "netto_egysegar": "75,00",
                     },
                     {
                         "sorszam": 2,
                         "raktarid": 2,
                         "alapanyagnev": "Liszt",
                         "me": "kg",
-                        "mennyiseg": "750,00",  # > 500 kg -> P1!
+                        "mennyiseg": "750,00",
                         "netto_egysegar": "350,00",
                     },
                 ],

@@ -1,9 +1,8 @@
-"""In-memory StoreProtocol implementation and SQL-recording psycopg fake aligned to order-app-db DDL."""
+"""In-memory StoreProtocol implementation and SQL-recording psycopg fake aligned to real 012 DDL."""
 
 from __future__ import annotations
 
 import json
-import uuid
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -15,10 +14,12 @@ from fruitsys_etl.db import (
     UpsertStats,
     Watermark,
     WatermarkBootstrapResult,
-    build_bootstrap_watermark_payloads,
+    build_bootstrap_watermarks,
     compute_scd2_close_date,
+    deduplicate_stock_snapshots,
 )
 from fruitsys_etl.parsers import (
+    BUDAPEST_TZ,
     DailyStockSnapshotRecord,
     ReceiptLineRecord,
     ReceiptRecord,
@@ -45,28 +46,28 @@ class RecipeVersionRow:
 
 
 class InMemoryStore:
-    """Stateful in-memory StoreProtocol mirroring real order-app-db + 012 tables."""
+    """Stateful in-memory StoreProtocol mirroring real order-app-db + deployed 012 tables."""
 
     def __init__(self) -> None:
-        self.sync_runs: dict[uuid.UUID, dict[str, Any]] = {}
-        self.sync_run_steps: dict[uuid.UUID, dict[str, Any]] = {}
+        self._next_run_id = 1
+        self._next_step_id = 1
+        self.sync_runs: dict[int, dict[str, Any]] = {}
+        self.sync_run_steps: dict[int, dict[str, Any]] = {}
         self.sync_watermarks: dict[tuple[str, str], Watermark] = {}
         self.sync_errors: list[dict[str, Any]] = []
         self.dq_flags: list[dict[str, Any]] = []
 
-        # fruitsys_raw.pages keyed by (source, canonical_params_json, part)
         self.raw_pages: dict[tuple[str, str, int], dict[str, Any]] = {}
 
         self.master_rows: dict[tuple[str, str], list[dict[str, Any]]] = {}
         self.purchase_prices: list[dict[str, Any]] = []
         self.cost_calc: dict[tuple[int, int], list[dict[str, Any]]] = {}
 
-        # Current fruitsys.recipe_lines + SCD2 fruitsys.recipe_versions
         self.recipe_lines: dict[int, list[RecipeLineRecord]] = {}
         self.recipe_versions: list[RecipeVersionRow] = []
 
-        # fruitsys.stock_levels + optional daily_stock_snapshots
-        self.daily_stock_snapshots: dict[tuple[date, int, int], DailyStockSnapshotRecord] = {}
+        # Keyed by real 012 PK (snapshot_date, warehouse_id, pk_ingredient_name)
+        self.daily_stock_snapshots: dict[tuple[date, int, str], DailyStockSnapshotRecord] = {}
 
         self.stock_docs: dict[int, StockDocHeaderRecord] = {}
         self.stock_doc_lines: dict[int, dict[int, StockDocLineRecord]] = {}
@@ -79,79 +80,89 @@ class InMemoryStore:
     def start_sync_run(
         self,
         *,
-        source: str,
         kind: str,
         note: str | None = None,
-    ) -> uuid.UUID:
-        run_id = uuid.uuid4()
+        detail: dict[str, Any] | None = None,
+    ) -> int:
+        run_id = self._next_run_id
+        self._next_run_id += 1
         self.sync_runs[run_id] = {
             "id": run_id,
-            "source": source,
             "kind": kind,
             "status": "running",
+            "rows_in": None,
+            "rows_out": None,
             "note": note,
+            "detail": detail or {},
         }
         return run_id
 
     def finish_sync_run(
         self,
-        run_id: uuid.UUID,
+        run_id: int,
         *,
         status: str,
+        rows_in: int = 0,
+        rows_out: int = 0,
         note: str | None = None,
+        detail: dict[str, Any] | None = None,
     ) -> None:
-        assert status in {"running", "succeeded", "failed", "aborted"}
-        self.sync_runs[run_id].update({"status": status, "note": note})
+        self.sync_runs[run_id].update(
+            {
+                "status": status,
+                "rows_in": rows_in,
+                "rows_out": rows_out,
+                "note": note,
+                "detail": detail or {},
+            }
+        )
 
-    def start_sync_step(self, *, run_id: uuid.UUID, step: str) -> uuid.UUID:
-        step_id = uuid.uuid4()
+    def start_sync_step(self, *, run_id: int, step: str) -> int:
+        step_id = self._next_step_id
+        self._next_step_id += 1
         self.sync_run_steps[step_id] = {
             "id": step_id,
             "run_id": run_id,
             "step": step,
             "status": "running",
+            "rows": 0,
+            "note": None,
         }
         return step_id
 
     def finish_sync_step(
         self,
-        step_id: uuid.UUID,
+        step_id: int,
         *,
         status: str,
-        rows_read: int,
-        rows_written: int,
-        detail: str | None = None,
+        rows: int,
+        note: str | None = None,
     ) -> None:
-        assert status in {"running", "succeeded", "failed", "skipped"}
-        self.sync_run_steps[step_id].update(
-            {
-                "status": status,
-                "rows_read": rows_read,
-                "rows_written": rows_written,
-                "detail": detail,
-            }
-        )
+        self.sync_run_steps[step_id].update({"status": status, "rows": rows, "note": note})
 
     def get_watermark(self, *, source: str, entity: str) -> Watermark | None:
         return self.sync_watermarks.get((source, entity))
+
+    def get_watermarks_by_prefix(self, *, source: str, prefix: str) -> dict[str, Watermark]:
+        return {
+            ent: wm
+            for (src, ent), wm in self.sync_watermarks.items()
+            if src == source and ent.startswith(prefix)
+        }
 
     def upsert_watermark(
         self,
         *,
         source: str,
         entity: str,
-        watermark: str,
-        rows_delta: int,
-        replace_total: bool = False,
+        watermark: datetime | None,
+        last_id: int | None = None,
     ) -> None:
-        key = (source, entity)
-        prev = self.sync_watermarks.get(key)
-        total = rows_delta if replace_total else ((prev.rows_total if prev else 0) + rows_delta)
-        self.sync_watermarks[key] = Watermark(
+        self.sync_watermarks[(source, entity)] = Watermark(
             source=source,
             entity=entity,
             watermark=watermark,
-            rows_total=total,
+            last_id=last_id,
         )
 
     def bootstrap_watermarks_from_db(
@@ -160,7 +171,6 @@ class InMemoryStore:
         source: str = "fruitsys",
         dry_run: bool = False,
     ) -> WatermarkBootstrapResult:
-        # Compute terminal aggregates over in-memory tables matching SQL queries
         term_buckets: dict[tuple[int, int], list[ReceiptRecord]] = {}
         latest_by_rest: dict[int, ReceiptRecord] = {}
         for r in self.receipts.values():
@@ -176,19 +186,26 @@ class InMemoryStore:
                 rid,
                 pref,
                 max(x.fs_receipt_id for x in items),
-                max((x.datum for x in items if x.datum is not None), default=None),
+                max(
+                    (x.datum.replace(tzinfo=BUDAPEST_TZ) for x in items if x.datum is not None),
+                    default=None,
+                ),
                 len(items),
             )
             for (rid, pref), items in sorted(term_buckets.items())
         ]
         receipt_latest = [
-            (rid, r.fs_receipt_id, r.fs_workday_id, r.datum)
+            (
+                rid,
+                r.fs_receipt_id,
+                r.fs_workday_id,
+                r.datum.replace(tzinfo=BUDAPEST_TZ) if r.datum is not None else None,
+            )
             for rid, r in sorted(latest_by_rest.items())
         ]
 
         wd_closed_buckets: dict[tuple[int, int], list[WorkdayRecord]] = {}
         wd_latest_closed: dict[int, WorkdayRecord] = {}
-        wd_open: list[tuple[Any, ...]] = []
         for wd in self.workdays.values():
             if wd.closed_at is not None:
                 pref = int(terminal_prefix_of(wd.fs_workday_id))
@@ -196,8 +213,6 @@ class InMemoryStore:
                 cur = wd_latest_closed.get(wd.fs_restaurant_id)
                 if cur is None or (wd.closed_at, wd.fs_workday_id) > (cur.closed_at, cur.fs_workday_id):  # type: ignore[operator]
                     wd_latest_closed[wd.fs_restaurant_id] = wd
-            else:
-                wd_open.append((wd.fs_restaurant_id, wd.fs_workday_id, wd.opened_at))
 
         workdays_closed = [
             (rid, pref, max(x.fs_workday_id for x in items), max(x.closed_at for x in items), len(items))  # type: ignore[type-var]
@@ -224,40 +239,48 @@ class InMemoryStore:
                 len(self.daily_stock_snapshots),
             )
 
-        seeded, counts = build_bootstrap_watermark_payloads(
+        watermarks, counts = build_bootstrap_watermarks(
             receipt_terminals=receipt_terminals,
             receipt_latest=receipt_latest,
             workdays_closed=workdays_closed,
             workdays_latest_closed=workdays_latest_closed,
-            workdays_open=wd_open,
             stock_docs_row=stock_docs_row,
             stock_levels_row=stock_levels_row,
+            source=source,
         )
         if not dry_run:
-            for entity, payload in seeded.items():
+            for wm in watermarks:
                 self.upsert_watermark(
-                    source=source,
-                    entity=entity,
-                    watermark=json.dumps(payload, ensure_ascii=False, sort_keys=True),
-                    rows_delta=counts.get(entity, 0),
-                    replace_total=True,
+                    source=wm.source,
+                    entity=wm.entity,
+                    watermark=wm.watermark,
+                    last_id=wm.last_id,
                 )
+        seeded = {
+            wm.entity: {
+                "watermark": wm.watermark.isoformat() if wm.watermark is not None else None,
+                "last_id": wm.last_id,
+            }
+            for wm in watermarks
+        }
         return WatermarkBootstrapResult(seeded=seeded, rows_counted=counts, dry_run=dry_run)
 
     def record_sync_error(
         self,
         *,
-        run_id: uuid.UUID,
+        run_id: int | None,
+        source: str,
         entity: str,
-        source_pk: str | None,
+        ref: str | None,
         message: str,
         payload: Any,
     ) -> None:
         self.sync_errors.append(
             {
                 "run_id": run_id,
+                "source": source,
                 "entity": entity,
-                "source_pk": source_pk,
+                "ref": ref,
                 "message": message,
                 "payload": payload,
             }
@@ -266,24 +289,31 @@ class InMemoryStore:
     def record_dq_flag(
         self,
         *,
-        run_id: uuid.UUID,
         severity: str,
-        entity: str,
-        ref: str | None,
-        warehouse_id: int | None,
-        code: str,
-        detail: str | None,
+        kind: str,
+        entity_type: str,
+        entity_ref: str | None,
+        warehouse_id: int | None = None,
+        restaurant_id: int | None = None,
+        business_date: date | None = None,
+        label: str | None = None,
+        detail: dict[str, Any] | None = None,
+        value: Decimal | None = None,
     ) -> None:
         assert severity in {"P0", "P1", "P2"}
         self.dq_flags.append(
             {
-                "run_id": run_id,
                 "severity": severity,
-                "entity": entity,
-                "ref": ref,
+                "kind": kind,
+                "entity_type": entity_type,
+                "entity_ref": entity_ref,
                 "warehouse_id": warehouse_id,
-                "code": code,
-                "detail": detail,
+                "restaurant_id": restaurant_id,
+                "business_date": business_date,
+                "label": label,
+                "detail": detail or {},
+                "value": value,
+                "source": "fruitsys_etl",
             }
         )
 
@@ -425,9 +455,10 @@ class InMemoryStore:
     def upsert_daily_stock_snapshots(
         self, records: list[DailyStockSnapshotRecord]
     ) -> UpsertStats:
+        deduped = deduplicate_stock_snapshots(records)
         upserted = skipped = 0
-        for rec in records:
-            key = (rec.snapshot_date, rec.fs_warehouse_id, rec.fs_ingredient_id)
+        for rec in deduped:
+            key = (rec.snapshot_date, rec.fs_warehouse_id, rec.pk_ingredient_name)
             prev = self.daily_stock_snapshots.get(key)
             if prev is not None and prev.payload_hash == rec.payload_hash:
                 skipped += 1
@@ -511,7 +542,7 @@ class InMemoryStore:
 
 
 class RecordingCursor:
-    """Fake psycopg cursor that records executed SQL and returns configurable query results."""
+    """Fake psycopg cursor that records executed SQL and returns bigint IDs for RETURNING id."""
 
     def __init__(
         self,
@@ -520,11 +551,13 @@ class RecordingCursor:
         rowcount: int = 1,
         fetchall_queue: list[list[tuple[Any, ...]]] | None = None,
         fetchone_queue: list[tuple[Any, ...] | None] | None = None,
+        next_id_box: list[int],
     ) -> None:
         self._executed = executed
         self.rowcount = rowcount
         self._fetchall_queue = fetchall_queue
         self._fetchone_queue = fetchone_queue
+        self._next_id_box = next_id_box
 
     def __enter__(self) -> RecordingCursor:
         return self
@@ -538,7 +571,9 @@ class RecordingCursor:
     def fetchone(self) -> tuple[Any, ...] | None:
         if self._fetchone_queue:
             return self._fetchone_queue.pop(0)
-        return (uuid.uuid4(),)
+        val = self._next_id_box[0]
+        self._next_id_box[0] += 1
+        return (val,)
 
     def fetchall(self) -> list[tuple[Any, ...]]:
         if self._fetchall_queue:
@@ -562,6 +597,7 @@ class RecordingConnection:
         self.rowcount = rowcount
         self.fetchall_queue = list(fetchall_queue) if fetchall_queue else []
         self.fetchone_queue = list(fetchone_queue) if fetchone_queue else []
+        self._next_id_box = [1]
 
     def cursor(self) -> RecordingCursor:
         return RecordingCursor(
@@ -569,6 +605,7 @@ class RecordingConnection:
             rowcount=self.rowcount,
             fetchall_queue=self.fetchall_queue,
             fetchone_queue=self.fetchone_queue,
+            next_id_box=self._next_id_box,
         )
 
     def commit(self) -> None:

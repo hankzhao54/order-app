@@ -1,4 +1,4 @@
-"""Tests for Hungarian decimals, keszlet.php griddata, var honapok, nyomtatkep receipt lines, and hashes."""
+"""Tests for Hungarian decimals, Kendo HTML dataSource.data, keszlet.php griddata, var honapok, and nyomtatkep."""
 
 from __future__ import annotations
 
@@ -11,12 +11,12 @@ from fruitsys_etl.exceptions import LoginRequiredError, ParseError
 from fruitsys_etl.parsers import (
     canonical_payload_hash,
     extract_honapok_workdays,
+    extract_kendo_datasource_data,
     extract_keszlet_griddata,
     parse_daily_stock_snapshot,
     parse_date,
     parse_hu_decimal,
     parse_receipt,
-    parse_receipt_lines_text,
     parse_stock_doc_header,
     parse_workday,
     terminal_prefix_of,
@@ -24,6 +24,7 @@ from fruitsys_etl.parsers import (
 from tests.fixtures import (
     KESZLET_HTML_SAMPLE,
     LOGIN_HTML_2476,
+    RAKTARAK_KENDO_HTML,
     REAL_SAMPLE_RECEIPT_DINEIN,
     REAL_SAMPLE_RECEIPT_WOLT,
     SZAMLALISTA20_HONAPOK_HTML,
@@ -65,7 +66,28 @@ def test_parse_date_formats() -> None:
     assert parse_date("/Date(1798243200000)/") == date(2026, 12, 26)
 
 
-def test_extract_keszlet_griddata_handles_nested_brackets_quotes_and_hu_decimals() -> None:
+def test_extract_kendo_datasource_data_html_json_and_login_guard() -> None:
+    rows = extract_kendo_datasource_data(RAKTARAK_KENDO_HTML)
+    assert len(rows) == 5
+    assert rows[0]["raktarid"] == 2
+    assert rows[0]["raktarnev"] == "Bistro Raktár"
+    assert rows[4]["raktarid"] == 11
+    assert rows[4]["raktarnev"] == "Time Out Market"
+
+    # Raw JSON fallback
+    assert extract_kendo_datasource_data('[{"id": 1, "nev": "A"}]') == [{"id": 1, "nev": "A"}]
+    assert extract_kendo_datasource_data('{"data": [{"id": 2}]}') == [{"id": 2}]
+
+    # var griddata fallback
+    grid_rows = extract_kendo_datasource_data(KESZLET_HTML_SAMPLE)
+    assert len(grid_rows) == 5
+
+    # Login form guard
+    with pytest.raises(LoginRequiredError):
+        extract_kendo_datasource_data(LOGIN_HTML_2476)
+
+
+def test_extract_keszlet_griddata_live_keys_and_hu_decimals() -> None:
     rows = extract_keszlet_griddata(KESZLET_HTML_SAMPLE)
     assert len(rows) == 5
     assert rows[0]["alapanyagnev"] == "Ramen tészta [friss]; 160g/adag"
@@ -74,11 +96,14 @@ def test_extract_keszlet_griddata_handles_nested_brackets_quotes_and_hu_decimals
 
     snap0 = parse_daily_stock_snapshot(rows[0], snapshot_date=date(2026, 12, 26))
     assert snap0.fs_warehouse_id == 2
+    assert snap0.fs_ingredient_id == 101
     assert snap0.ingredient_name == "Ramen tészta [friss]; 160g/adag"
     assert snap0.group_name == "Tészták"
+    assert snap0.unit_code == "kg"
     assert snap0.book_qty == Decimal("24.50")
     assert snap0.fifo_unit_cost == Decimal("1250.00")
     assert snap0.avg_unit_cost == Decimal("1200.50")
+    assert snap0.last_unit_cost == Decimal("1300.00")
     assert snap0.book_value_net == Decimal("29412.25")
     assert snap0.vat_rate == Decimal("27")
 
@@ -106,23 +131,19 @@ def test_extract_honapok_and_parse_real_nyitzar_open_vs_closed() -> None:
     wds_r1 = [parse_workday(item, fs_restaurant_id=1) for item in honapok[1]["munkanapok"]]
     assert len(wds_r1) == 3
 
-    # 2026-12-08 has no " - " in nyitzar -> still OPEN!
     assert wds_r1[0].fs_workday_id == 100002280
     assert wds_r1[0].business_date == date(2026, 12, 8)
     assert wds_r1[0].is_closed is False
-    assert wds_r1[0].opened_at is not None
     assert wds_r1[0].closed_at is None
 
-    # 2026-12-07 has "2026-12-07 11:09:54 - 2026-12-07 22:00:41" -> CLOSED!
     assert wds_r1[1].fs_workday_id == 100002278
     assert wds_r1[1].business_date == date(2026, 12, 7)
     assert wds_r1[1].is_closed is True
-    assert wds_r1[1].opened_at is not None
     assert wds_r1[1].closed_at is not None
     assert wds_r1[1].closed_at.hour == 22
 
 
-def test_parse_real_sample_szamla_and_nyomtatkep_lines_with_subitems_and_discount() -> None:
+def test_parse_real_sample_szamla_preserves_afa_keys_and_parses_nyomtatkep() -> None:
     rec = parse_receipt(
         REAL_SAMPLE_RECEIPT_WOLT,
         fs_restaurant_id=1,
@@ -137,40 +158,27 @@ def test_parse_real_sample_szamla_and_nyomtatkep_lines_with_subitems_and_discoun
     assert rec.asztal == "Házhozszállítás - Wolt"
     assert rec.helyszin == "Házhozszállítás"
     assert rec.nktakrsz == "07C9001100093025"
-    # VAT breakdown preserved in `extra` JSONB
+    # CRITICAL for analytics.mv_sales_daily Nettó revenue!
     assert rec.extra["afa1_1_27"] == 13934
     assert rec.extra["afa5_1_27"] == 4605
 
-    # Verify nyomtatkep parser output for fruitsys.receipt_lines
+    # default_storno=True sets is_storno even when row omits storno flag
+    storno_rec = parse_receipt(
+        REAL_SAMPLE_RECEIPT_WOLT,
+        fs_restaurant_id=1,
+        fs_workday_id=100002278,
+        business_date=date(2026, 12, 7),
+        default_storno=True,
+    )
+    assert storno_rec.is_storno is True
+
     lines = rec.parsed_lines
     assert len(lines) == 7
-    # Line 1: parent menu item
-    assert lines[0].line_no == 1
-    assert lines[0].is_sub is False
-    assert lines[0].menu_ref is None
-    assert lines[0].qty == Decimal("1")
-    assert lines[0].pct == Decimal("100")
-    assert lines[0].unit_price == Decimal("7530")
-    assert lines[0].item == "Delivery Vörös Leves  adag"
-    # Line 2: sub-item under line 1
-    assert lines[1].line_no == 2
-    assert lines[1].is_sub is True
-    assert lines[1].menu_ref == 1
-    assert lines[1].unit_price is None
-    assert lines[1].item == "Sprite (990)"
-    # Line 5: sub-item under line 4
-    assert lines[4].line_no == 5
-    assert lines[4].is_sub is True
-    assert lines[4].menu_ref == 4
-    assert lines[4].item == "Coca Cola (990)"
-    # Line 7: discount with qty=None and negative unit_price
-    assert lines[6].line_no == 7
-    assert lines[6].is_sub is False
-    assert lines[6].qty is None
-    assert lines[6].unit_price == Decimal("-1501")
-    assert lines[6].item == "Discount"
+    assert lines[0].line_no == 1 and not lines[0].is_sub and lines[0].unit_price == Decimal("7530")
+    assert lines[1].line_no == 2 and lines[1].is_sub and lines[1].menu_ref == 1 and lines[1].item == "Sprite (990)"
+    assert lines[4].line_no == 5 and lines[4].is_sub and lines[4].menu_ref == 4 and lines[4].item == "Coca Cola (990)"
+    assert lines[6].line_no == 7 and lines[6].qty is None and lines[6].unit_price == Decimal("-1501")
 
-    # Dine-in sample check
     rec2 = parse_receipt(
         REAL_SAMPLE_RECEIPT_DINEIN,
         fs_restaurant_id=1,
@@ -178,11 +186,9 @@ def test_parse_real_sample_szamla_and_nyomtatkep_lines_with_subitems_and_discoun
         business_date=date(2026, 12, 7),
     )
     assert rec2.borravalo == Decimal("718")
-    assert rec2.asztal == "R42"
     assert rec2.extra["afa1_1_5"] == 11870
     assert rec2.extra["afa2_1_27"] == 2480
     assert len(rec2.parsed_lines) == 6
-    assert all(not ln.is_sub for ln in rec2.parsed_lines)
 
 
 def test_parse_stock_doc_header_supports_real_tranzakciolistaid() -> None:

@@ -1,9 +1,10 @@
-"""Tests for read-only discover_endpoints probe and CLI parser/dry-run."""
+"""Tests for read-only discover_endpoints probe, CLI parser/dry-run, and .env auto-loading."""
 
 from __future__ import annotations
 
 import json
 from datetime import date
+from pathlib import Path
 
 import httpx
 
@@ -79,6 +80,31 @@ def test_discover_endpoints_is_strictly_read_only_and_extracts_kendo_and_keszlet
     assert parsed_json["keszlet_datepickers"] == ["ido"]
 
 
+def test_settings_autoloads_cwd_dotenv_and_supports_both_database_url_vars(
+    tmp_path: Path, monkeypatch
+) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "FRUITSYS_USERNAME=dotenv_user\n"
+        "FRUITSYS_DATABASE_URL=postgresql://dotenv_host/db\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("FRUITSYS_USERNAME", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("FRUITSYS_DATABASE_URL", raising=False)
+    monkeypatch.delenv("FRUITSYS_ENV_FILE", raising=False)
+
+    s1 = Settings.from_env()
+    assert s1.username == "dotenv_user"
+    assert s1.database_url == "postgresql://dotenv_host/db"
+
+    # Explicit DATABASE_URL env var overrides .env
+    monkeypatch.setenv("DATABASE_URL", "postgresql://override_host/db")
+    s2 = Settings.from_env()
+    assert s2.database_url == "postgresql://override_host/db"
+
+
 def test_cli_argument_parsing_and_dry_run_mode() -> None:
     parser = build_parser()
     args = parser.parse_args(
@@ -89,7 +115,7 @@ def test_cli_argument_parsing_and_dry_run_mode() -> None:
             "--backfill-to",
             "2026-12-26",
             "--dry-run",
-            "--historical-keszlet",
+            "--refresh-analytics",
             "--only",
             "snapshots,stock_docs",
         ]
@@ -98,7 +124,7 @@ def test_cli_argument_parsing_and_dry_run_mode() -> None:
     assert args.backfill_from == date(2026, 12, 6)
     assert args.backfill_to == date(2026, 12, 26)
     assert args.dry_run is True
-    assert args.historical_keszlet is True
+    assert args.refresh_analytics is True
     assert args.only == "snapshots,stock_docs"
 
     wm_args = parser.parse_args(["sync", "--init-watermarks-from-db"])
@@ -124,7 +150,14 @@ def test_cli_argument_parsing_and_dry_run_mode() -> None:
             return httpx.Response(200, text=KESZLET_HTML_SAMPLE)
         return httpx.Response(404)
 
-    settings = Settings(username="ro", password="pw", restaurant_ids=(1,), rate_limit_min_ms=0, rate_limit_max_ms=0)
+    settings = Settings(
+        username="ro",
+        password="pw",
+        restaurant_ids=(1,),
+        snapshot_warehouse_ids=(2,),
+        rate_limit_min_ms=0,
+        rate_limit_max_ms=0,
+    )
     client = FruitSysClient(
         base_url=settings.base_url,
         username="ro",

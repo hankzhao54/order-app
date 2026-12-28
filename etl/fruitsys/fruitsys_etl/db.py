@@ -1,19 +1,18 @@
 """PostgreSQL (psycopg v3) storage layer aligned 100% with real production `order-app-db`
-(23 `fruitsys.*` tables + 2 `fruitsys_raw.*` tables) and `012_sync_ops_and_analytics.sql` contract.
+(23 `fruitsys.*` tables + 2 `fruitsys_raw.*` tables) AND real deployed `012_sync_ops_and_analytics.sql`
+(`sync_ops.*`, `fruitsys.daily_stock_snapshots`, `analytics.refresh_all()`, `analytics.rebuild_dq_flags()`).
 
 Strict schema boundaries (enforced by `assert_allowed_sql`):
 - Allowlist ONLY: `sync_ops.*`, `fruitsys_raw.*`, `fruitsys.*`, and `SELECT analytics.<fn>(...);`.
 - Explicitly FORBIDS: `ordering.*`, `public.*`, `auth.*`, `storage.*`, `kitchen.*`, and any schema outside the allowlist.
 - Non-destructive: FORBIDS `DROP TABLE`, `DROP SCHEMA`, `TRUNCATE`.
 - Respects VIEWs (`fruitsys.receipts`, `fruitsys.daily_sales`, `fruitsys_raw.r`) and GENERATED columns
-  (`fruitsys.receipt_lines.line_total`, `fruitsys_raw.pages.id`).
+  (`fruitsys.receipt_lines.line_total`, `fruitsys_raw.pages.id`, `sync_ops.*.id`).
 """
 
 from __future__ import annotations
 
-import json
 import re
-import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -33,7 +32,6 @@ from fruitsys_etl.parsers import (
     StockDocHeaderRecord,
     StockDocLineRecord,
     WorkdayRecord,
-    canonical_payload_hash,
     parse_bool,
     parse_date,
     parse_hu_decimal,
@@ -67,8 +65,6 @@ _ALLOWED_ANALYTICS_REFRESH_RE = re.compile(
     r"^\s*SELECT\s+analytics\.[a-zA-Z_][a-zA-Z0-9_]*\s*\([^;]*\)\s*;?\s*$",
     re.IGNORECASE,
 )
-
-
 _DISTINCT_FROM_RE = re.compile(r"\bIS\s+(?:NOT\s+)?DISTINCT\s+FROM\b", re.IGNORECASE)
 
 
@@ -118,77 +114,39 @@ class SCD2Stats:
 
 @dataclass(frozen=True, slots=True)
 class Watermark:
+    """Matches real deployed `sync_ops.sync_watermarks(source, entity, watermark timestamptz, last_id bigint)`."""
+
     source: str
     entity: str
-    watermark: str
-    rows_total: int
-
-    def parsed_payload(self) -> dict[str, Any] | None:
-        raw = self.watermark.strip()
-        if raw.startswith("{"):
-            try:
-                val = json.loads(raw)
-                return val if isinstance(val, dict) else None
-            except json.JSONDecodeError:
-                return None
-        return None
+    watermark: datetime | None
+    last_id: int | None
 
     @property
     def last_business_date(self) -> date | None:
-        payload = self.parsed_payload()
-        if payload is not None:
-            for key in ("last_closed_business_date", "last_business_date", "max_datum"):
-                val = payload.get(key)
-                if isinstance(val, str) and val.strip():
-                    try:
-                        return date.fromisoformat(val.strip()[:10])
-                    except ValueError:
-                        continue
+        if self.watermark is None:
             return None
-        try:
-            return date.fromisoformat(self.watermark.strip()[:10])
-        except ValueError:
-            return None
+        if self.watermark.tzinfo is not None:
+            return self.watermark.astimezone(BUDAPEST_TZ).date()
+        return self.watermark.date()
 
-    @property
-    def per_terminal_max_szamlakid(self) -> dict[str, int]:
-        payload = self.parsed_payload()
-        if payload is None:
-            return {}
-        raw_map = payload.get("per_terminal_max_szamlakid")
-        if not isinstance(raw_map, dict):
-            return {}
-        return {str(k): int(v) for k, v in raw_map.items() if v is not None}
 
-    @property
-    def last_closed_munkanapid(self) -> int | None:
-        payload = self.parsed_payload()
-        if payload is None:
-            return None
-        val = payload.get("last_closed_munkanapid")
-        return int(val) if val is not None else None
-
-    @property
-    def open_munkanapids(self) -> tuple[int, ...]:
-        payload = self.parsed_payload()
-        if payload is None:
-            return ()
-        vals = payload.get("open_munkanapids")
-        if not isinstance(vals, list):
-            return ()
-        return tuple(int(v) for v in vals if v is not None)
-
-    def is_receipt_new_for_terminal(self, szamlakid: int) -> bool:
-        """Compare `szamlakid` ONLY against its own terminal prefix bucket.
-
-        Prevents an old high-prefix terminal (e.g. terminal 9 `900000003` from May 2024 or
-        terminal 2 `200000013`) from causing active terminal 1 (`100093038+`) receipts to be skipped!
-        """
-        prefix = terminal_prefix_of(szamlakid)
-        max_for_prefix = self.per_terminal_max_szamlakid.get(prefix)
-        if max_for_prefix is None:
-            return True
-        return szamlakid > max_for_prefix
+def is_receipt_new_for_terminal(
+    szamlakid: int,
+    prefix_watermarks: dict[str, Watermark],
+    *,
+    restaurant_id: int,
+) -> bool:
+    """Compare `szamlakid` strictly against its own terminal prefix watermark row
+    (`receipts:etterem=<rid>:prefix=<p>`), preventing legacy high-prefix terminals
+    (e.g. terminal 9 `900000003` or terminal 2 `200000013`) from masking active
+    terminal 1 (`100093038+`) receipts.
+    """
+    prefix = terminal_prefix_of(szamlakid)
+    entity = f"receipts:etterem={restaurant_id}:prefix={prefix}"
+    wm = prefix_watermarks.get(entity)
+    if wm is None or wm.last_id is None:
+        return True
+    return szamlakid > wm.last_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -233,41 +191,44 @@ class StoreProtocol(Protocol):
     def start_sync_run(
         self,
         *,
-        source: str,
         kind: str,
         note: str | None = None,
-    ) -> uuid.UUID: ...
+        detail: dict[str, Any] | None = None,
+    ) -> int: ...
 
     def finish_sync_run(
         self,
-        run_id: uuid.UUID,
+        run_id: int,
         *,
         status: str,
+        rows_in: int = 0,
+        rows_out: int = 0,
         note: str | None = None,
+        detail: dict[str, Any] | None = None,
     ) -> None: ...
 
-    def start_sync_step(self, *, run_id: uuid.UUID, step: str) -> uuid.UUID: ...
+    def start_sync_step(self, *, run_id: int, step: str) -> int: ...
 
     def finish_sync_step(
         self,
-        step_id: uuid.UUID,
+        step_id: int,
         *,
         status: str,
-        rows_read: int,
-        rows_written: int,
-        detail: str | None = None,
+        rows: int,
+        note: str | None = None,
     ) -> None: ...
 
     def get_watermark(self, *, source: str, entity: str) -> Watermark | None: ...
+
+    def get_watermarks_by_prefix(self, *, source: str, prefix: str) -> dict[str, Watermark]: ...
 
     def upsert_watermark(
         self,
         *,
         source: str,
         entity: str,
-        watermark: str,
-        rows_delta: int,
-        replace_total: bool = False,
+        watermark: datetime | None,
+        last_id: int | None = None,
     ) -> None: ...
 
     def bootstrap_watermarks_from_db(
@@ -280,9 +241,10 @@ class StoreProtocol(Protocol):
     def record_sync_error(
         self,
         *,
-        run_id: uuid.UUID,
+        run_id: int | None,
+        source: str,
         entity: str,
-        source_pk: str | None,
+        ref: str | None,
         message: str,
         payload: Any,
     ) -> None: ...
@@ -290,13 +252,16 @@ class StoreProtocol(Protocol):
     def record_dq_flag(
         self,
         *,
-        run_id: uuid.UUID,
         severity: str,
-        entity: str,
-        ref: str | None,
-        warehouse_id: int | None,
-        code: str,
-        detail: str | None,
+        kind: str,
+        entity_type: str,
+        entity_ref: str | None,
+        warehouse_id: int | None = None,
+        restaurant_id: int | None = None,
+        business_date: date | None = None,
+        label: str | None = None,
+        detail: dict[str, Any] | None = None,
+        value: Decimal | None = None,
     ) -> None: ...
 
     def upsert_raw_page(
@@ -375,12 +340,12 @@ class StoreProtocol(Protocol):
 
 
 # ============================================================================
-# SQL Statements: `sync_ops.*` (012_sync_ops_and_analytics.sql contract)
+# SQL Statements: REAL deployed `sync_ops.*` (`012_sync_ops_and_analytics.sql`)
 # ============================================================================
 
 SQL_START_SYNC_RUN = """
-INSERT INTO sync_ops.sync_runs (source, kind, status, started_at, note)
-VALUES (%s, %s, 'running', NOW(), %s)
+INSERT INTO sync_ops.sync_runs (kind, status, started_at, note, detail)
+VALUES (%s, 'running', NOW(), %s, %s)
 RETURNING id
 """
 
@@ -388,58 +353,67 @@ SQL_FINISH_SYNC_RUN = """
 UPDATE sync_ops.sync_runs
 SET status = %s,
     finished_at = NOW(),
-    note = %s
+    rows_in = %s,
+    rows_out = %s,
+    note = %s,
+    detail = %s
 WHERE id = %s
 """
 
 SQL_START_SYNC_STEP = """
-INSERT INTO sync_ops.sync_run_steps (run_id, step, status, rows_read, rows_written, started_at)
-VALUES (%s, %s, 'running', 0, 0, NOW())
+INSERT INTO sync_ops.sync_run_steps (run_id, step, status, started_at, rows)
+VALUES (%s, %s, 'running', NOW(), 0)
 RETURNING id
 """
 
 SQL_FINISH_SYNC_STEP = """
 UPDATE sync_ops.sync_run_steps
 SET status = %s,
-    rows_read = %s,
-    rows_written = %s,
     finished_at = NOW(),
-    detail = %s
+    rows = %s,
+    note = %s
 WHERE id = %s
 """
 
 SQL_GET_WATERMARK = """
-SELECT source, entity, watermark, rows_total
+SELECT source, entity, watermark, last_id
 FROM sync_ops.sync_watermarks
 WHERE source = %s AND entity = %s
 """
 
-SQL_UPSERT_WATERMARK = """
-INSERT INTO sync_ops.sync_watermarks (source, entity, watermark, rows_total, updated_at)
-VALUES (%s, %s, %s, %s, NOW())
-ON CONFLICT (source, entity) DO UPDATE SET
-    watermark = EXCLUDED.watermark,
-    rows_total = sync_ops.sync_watermarks.rows_total + EXCLUDED.rows_total,
-    updated_at = NOW()
+SQL_GET_WATERMARKS_BY_PREFIX = """
+SELECT source, entity, watermark, last_id
+FROM sync_ops.sync_watermarks
+WHERE source = %s AND entity LIKE %s
 """
 
-SQL_SEED_WATERMARK = """
-INSERT INTO sync_ops.sync_watermarks (source, entity, watermark, rows_total, updated_at)
+SQL_UPSERT_WATERMARK = """
+INSERT INTO sync_ops.sync_watermarks (source, entity, watermark, last_id, updated_at)
 VALUES (%s, %s, %s, %s, NOW())
 ON CONFLICT (source, entity) DO UPDATE SET
     watermark = EXCLUDED.watermark,
-    rows_total = EXCLUDED.rows_total,
+    last_id = EXCLUDED.last_id,
     updated_at = NOW()
 """
 
 SQL_INSERT_SYNC_ERROR = """
-INSERT INTO sync_ops.sync_errors (run_id, entity, source_pk, message, payload, created_at)
-VALUES (%s, %s, %s, %s, %s, NOW())
+INSERT INTO sync_ops.sync_errors (run_id, source, entity, ref, message, payload, created_at)
+VALUES (%s, %s, %s, %s, %s, %s, NOW())
 """
 
 SQL_INSERT_DQ_FLAG = """
-INSERT INTO sync_ops.dq_flags (run_id, severity, entity, ref, warehouse_id, code, detail, created_at)
-VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())
+INSERT INTO sync_ops.dq_flags (
+    severity, kind, entity_type, entity_ref,
+    warehouse_id, restaurant_id, business_date,
+    label, detail, value, source, flagged_at
+)
+VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'fruitsys_etl', NOW())
+"""
+
+SQL_SELECT_EXTERNAL_POS_LOCATIONS = """
+SELECT fruitsys_warehouse_id, warehouse_name, is_external_pos, is_central_kitchen
+FROM sync_ops.map_locations
+WHERE is_external_pos = true
 """
 
 
@@ -518,7 +492,7 @@ WHERE (
 
 
 # ============================================================================
-# SQL Statements: ALL 23 `fruitsys.*` Tables (REAL order-app-db DDL)
+# SQL Statements: ALL 23 `fruitsys.*` Tables + deployed `daily_stock_snapshots`
 # ============================================================================
 
 # 1. restaurants (PK id)
@@ -660,25 +634,41 @@ INSERT INTO fruitsys.stock_levels (
 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
 """
 
-# Optional 012 clean snapshot table (written only when table exists in DB)
+# Real deployed 012 table: PK (snapshot_date, warehouse_id, ingredient_name)
 SQL_UPSERT_DAILY_STOCK_SNAPSHOT = """
 INSERT INTO fruitsys.daily_stock_snapshots (
-    warehouse_id, snapshot_date, ingredient_id, ingredient_name,
-    unit, qty, fifo_price, last_price, value, vat_rate, dq_flag, payload_hash
+    snapshot_date, warehouse_id, ingredient_id, ingredient_name,
+    group_name, unit, qty, fifo_price, last_price, value, vat_rate
 )
-VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-ON CONFLICT (warehouse_id, snapshot_date, ingredient_id) DO UPDATE SET
-    ingredient_name = EXCLUDED.ingredient_name,
+VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+ON CONFLICT (snapshot_date, warehouse_id, ingredient_name) DO UPDATE SET
+    ingredient_id = EXCLUDED.ingredient_id,
+    group_name = EXCLUDED.group_name,
     unit = EXCLUDED.unit,
     qty = EXCLUDED.qty,
     fifo_price = EXCLUDED.fifo_price,
     last_price = EXCLUDED.last_price,
     value = EXCLUDED.value,
-    vat_rate = EXCLUDED.vat_rate,
-    dq_flag = EXCLUDED.dq_flag,
-    payload_hash = EXCLUDED.payload_hash
-WHERE fruitsys.daily_stock_snapshots.payload_hash IS DISTINCT FROM EXCLUDED.payload_hash
-   OR fruitsys.daily_stock_snapshots.dq_flag IS DISTINCT FROM EXCLUDED.dq_flag
+    vat_rate = EXCLUDED.vat_rate
+WHERE (
+    fruitsys.daily_stock_snapshots.ingredient_id,
+    fruitsys.daily_stock_snapshots.group_name,
+    fruitsys.daily_stock_snapshots.unit,
+    fruitsys.daily_stock_snapshots.qty,
+    fruitsys.daily_stock_snapshots.fifo_price,
+    fruitsys.daily_stock_snapshots.last_price,
+    fruitsys.daily_stock_snapshots.value,
+    fruitsys.daily_stock_snapshots.vat_rate
+) IS DISTINCT FROM (
+    EXCLUDED.ingredient_id,
+    EXCLUDED.group_name,
+    EXCLUDED.unit,
+    EXCLUDED.qty,
+    EXCLUDED.fifo_price,
+    EXCLUDED.last_price,
+    EXCLUDED.value,
+    EXCLUDED.vat_rate
+)
 """
 
 # 7. workdays (no PK; transactional keyed check + replace per (restaurant_id, id))
@@ -704,7 +694,7 @@ WHERE closed_at IS NULL AND (opened_at AT TIME ZONE 'Europe/Budapest')::date >= 
 ORDER BY opened_at ASC, restaurant_id ASC, id ASC
 """
 
-# 8. recipe_lines (current active snapshot per restaurant_id) + optional 012 SCD2 recipe_versions
+# 8. recipe_lines (current active snapshot per restaurant_id) + optional SCD2 recipe_versions
 SQL_DELETE_RECIPE_LINES_BY_RESTAURANT = """
 DELETE FROM fruitsys.recipe_lines WHERE restaurant_id = %s
 """
@@ -750,7 +740,7 @@ INSERT INTO fruitsys.recipe_versions (
 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, %s)
 """
 
-# 9. vat (global replace inside tx when changed)
+# 9. vat
 SQL_DELETE_VAT = "DELETE FROM fruitsys.vat"
 SQL_INSERT_VAT = "INSERT INTO fruitsys.vat (id, name, rate, rate_takeaway) VALUES (%s, %s, %s, %s)"
 
@@ -849,14 +839,15 @@ VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
 
 # ============================================================================
 # Read-only Watermark Bootstrap Queries (`--init-watermarks-from-db`)
-# Handles multi-terminal szamlakid / munkanapid prefixes (1xx, 2xx, 4xx, 9xx)!
+# Seeds native `sync_ops.sync_watermarks(source, entity, watermark timestamptz, last_id bigint)`
+# with one clean row per scope key & terminal prefix!
 # ============================================================================
 
 SQL_BOOTSTRAP_RECEIPT_TERMINALS = """
 SELECT etterem,
        (szamlakid / 100000000)::bigint AS terminal_prefix,
        MAX(szamlakid) AS max_szamlakid,
-       MAX(datum) AS max_datum,
+       MAX(datum AT TIME ZONE 'Europe/Budapest') AS max_datum_tz,
        COUNT(*) AS row_count
 FROM fruitsys_raw.receipts
 GROUP BY etterem, (szamlakid / 100000000)::bigint
@@ -865,7 +856,7 @@ ORDER BY etterem, terminal_prefix
 
 SQL_BOOTSTRAP_RECEIPT_LATEST_BY_DATUM = """
 SELECT DISTINCT ON (etterem)
-       etterem, szamlakid, munkanapid, datum
+       etterem, szamlakid, munkanapid, (datum AT TIME ZONE 'Europe/Budapest') AS datum_tz
 FROM fruitsys_raw.receipts
 WHERE datum IS NOT NULL
 ORDER BY etterem, datum DESC, szamlakid DESC
@@ -891,13 +882,6 @@ WHERE closed_at IS NOT NULL
 ORDER BY restaurant_id, closed_at DESC, opened_at DESC, id DESC
 """
 
-SQL_BOOTSTRAP_WORKDAYS_OPEN = """
-SELECT restaurant_id, id, opened_at
-FROM fruitsys.workdays
-WHERE closed_at IS NULL
-ORDER BY restaurant_id, opened_at DESC, id DESC
-"""
-
 SQL_BOOTSTRAP_STOCK_DOCS = """
 SELECT MAX(id) AS max_id, MAX(at) AS max_at, COUNT(*) AS row_count
 FROM fruitsys.stock_docs
@@ -919,129 +903,105 @@ def compute_scd2_close_date(effective_from: date, run_date: date) -> date:
     return effective_from + timedelta(days=1)
 
 
-def build_bootstrap_watermark_payloads(
+def _as_aware_budapest(val: Any) -> datetime | None:
+    if val is None:
+        return None
+    if isinstance(val, datetime):
+        return val if val.tzinfo is not None else val.replace(tzinfo=BUDAPEST_TZ)
+    if isinstance(val, date):
+        return datetime(val.year, val.month, val.day, 0, 0, 0, tzinfo=BUDAPEST_TZ)
+    return None
+
+
+def build_bootstrap_watermarks(
     *,
     receipt_terminals: list[tuple[Any, ...]],
     receipt_latest: list[tuple[Any, ...]],
     workdays_closed: list[tuple[Any, ...]],
     workdays_latest_closed: list[tuple[Any, ...]],
-    workdays_open: list[tuple[Any, ...]],
     stock_docs_row: tuple[Any, ...] | None,
     stock_levels_row: tuple[Any, ...] | None,
-) -> tuple[dict[str, dict[str, Any]], dict[str, int]]:
-    """Build structured multi-terminal-safe watermark payloads from read-only DB query results."""
-    per_rest_terminals: dict[int, dict[str, int]] = {}
-    per_rest_receipt_counts: dict[int, int] = {}
-    for row in receipt_terminals:
-        rid = int(row[0])
-        prefix = str(int(row[1]))
-        max_id = int(row[2])
-        cnt = int(row[4])
-        per_rest_terminals.setdefault(rid, {})[prefix] = max_id
-        per_rest_receipt_counts[rid] = per_rest_receipt_counts.get(rid, 0) + cnt
-
-    latest_receipt_by_rest: dict[int, tuple[int, int | None, Any]] = {}
-    for row in receipt_latest:
-        rid = int(row[0])
-        latest_receipt_by_rest[rid] = (
-            int(row[1]),
-            int(row[2]) if row[2] is not None else None,
-            row[3],
-        )
-
-    wd_terminals_by_rest: dict[int, dict[str, int]] = {}
-    wd_counts_by_rest: dict[int, int] = {}
-    for row in workdays_closed:
-        rid = int(row[0])
-        prefix = str(int(row[1]))
-        wd_terminals_by_rest.setdefault(rid, {})[prefix] = int(row[2])
-        wd_counts_by_rest[rid] = wd_counts_by_rest.get(rid, 0) + int(row[4])
-
-    latest_closed_wd_by_rest: dict[int, tuple[int, Any, Any]] = {}
-    for row in workdays_latest_closed:
-        latest_closed_wd_by_rest[int(row[0])] = (int(row[1]), row[2], row[3])
-
-    open_wds_by_rest: dict[int, list[int]] = {}
-    for row in workdays_open:
-        open_wds_by_rest.setdefault(int(row[0]), []).append(int(row[1]))
-
-    all_rids = sorted(
-        set(per_rest_terminals)
-        | set(latest_receipt_by_rest)
-        | set(wd_terminals_by_rest)
-        | set(latest_closed_wd_by_rest)
-        | set(open_wds_by_rest)
-    )
-
-    seeded: dict[str, dict[str, Any]] = {}
+    source: str = "fruitsys",
+) -> tuple[list[Watermark], dict[str, int]]:
+    """Build native `(source, entity, watermark timestamptz, last_id bigint)` watermark rows
+    with separate per-terminal-prefix keys so high-prefix legacy terminals never mask active IDs.
+    """
+    watermarks: list[Watermark] = []
     counts: dict[str, int] = {}
 
-    def _iso(val: Any) -> str | None:
-        if val is None:
-            return None
-        if isinstance(val, (datetime, date)):
-            return val.isoformat()
-        return str(val)
+    per_rest_receipt_total: dict[int, int] = {}
+    for row in receipt_terminals:
+        rid = int(row[0])
+        prefix = int(row[1])
+        max_id = int(row[2])
+        max_dt = _as_aware_budapest(row[3])
+        cnt = int(row[4])
+        per_rest_receipt_total[rid] = per_rest_receipt_total.get(rid, 0) + cnt
+        entity = f"receipts:etterem={rid}:prefix={prefix}"
+        watermarks.append(Watermark(source=source, entity=entity, watermark=max_dt, last_id=max_id))
+        counts[entity] = cnt
 
-    def _date_iso(val: Any) -> str | None:
-        if val is None:
-            return None
-        if isinstance(val, datetime):
-            if val.tzinfo is not None:
-                return val.astimezone(BUDAPEST_TZ).date().isoformat()
-            return val.date().isoformat()
-        if isinstance(val, date):
-            return val.isoformat()
-        s = str(val).strip()
-        return s[:10] if len(s) >= 10 else None
+    for row in receipt_latest:
+        rid = int(row[0])
+        latest_id = int(row[1])
+        latest_dt = _as_aware_budapest(row[3])
+        entity = f"receipts:etterem={rid}"
+        watermarks.append(Watermark(source=source, entity=entity, watermark=latest_dt, last_id=latest_id))
+        counts[entity] = per_rest_receipt_total.get(rid, 0)
 
-    for rid in all_rids:
-        latest_r = latest_receipt_by_rest.get(rid)
-        latest_wd = latest_closed_wd_by_rest.get(rid)
-        last_closed_bdate = (
-            _date_iso(latest_wd[1]) if latest_wd is not None else None
-        ) or (_date_iso(latest_r[2]) if latest_r is not None else None)
+    per_rest_wd_total: dict[int, int] = {}
+    for row in workdays_closed:
+        rid = int(row[0])
+        prefix = int(row[1])
+        max_wd_id = int(row[2])
+        max_closed = _as_aware_budapest(row[3])
+        cnt = int(row[4])
+        per_rest_wd_total[rid] = per_rest_wd_total.get(rid, 0) + cnt
+        entity = f"workdays:etterem={rid}:prefix={prefix}"
+        watermarks.append(Watermark(source=source, entity=entity, watermark=max_closed, last_id=max_wd_id))
+        counts[entity] = cnt
 
-        payload = {
-            "version": 2,
-            "restaurant_id": rid,
-            "last_closed_business_date": last_closed_bdate,
-            "last_closed_munkanapid": latest_wd[0] if latest_wd is not None else None,
-            "open_munkanapids": open_wds_by_rest.get(rid, []),
-            "max_datum": _iso(latest_r[2]) if latest_r is not None else None,
-            "latest_by_datum_szamlakid": latest_r[0] if latest_r is not None else None,
-            "latest_receipt_munkanapid": latest_r[1] if latest_r is not None else None,
-            "per_terminal_max_szamlakid": per_rest_terminals.get(rid, {}),
-            "per_terminal_max_munkanapid": wd_terminals_by_rest.get(rid, {}),
-        }
-        seeded[f"workdays:etterem:{rid}"] = payload
-        counts[f"workdays:etterem:{rid}"] = wd_counts_by_rest.get(rid, 0) + len(open_wds_by_rest.get(rid, []))
-        seeded[f"receipts:etterem:{rid}"] = payload
-        counts[f"receipts:etterem:{rid}"] = per_rest_receipt_counts.get(rid, 0)
+    for row in workdays_latest_closed:
+        rid = int(row[0])
+        last_closed_id = int(row[1])
+        last_closed_at = _as_aware_budapest(row[3]) or _as_aware_budapest(row[2])
+        entity = f"workdays:etterem={rid}"
+        watermarks.append(
+            Watermark(source=source, entity=entity, watermark=last_closed_at, last_id=last_closed_id)
+        )
+        counts[entity] = per_rest_wd_total.get(rid, 0)
 
     if stock_docs_row and (stock_docs_row[0] is not None or stock_docs_row[1] is not None):
-        seeded["stock_docs"] = {
-            "version": 2,
-            "last_business_date": _date_iso(stock_docs_row[1]),
-            "max_stock_doc_id": int(stock_docs_row[0]) if stock_docs_row[0] is not None else None,
-            "max_at": _iso(stock_docs_row[1]),
-        }
+        max_id = int(stock_docs_row[0]) if stock_docs_row[0] is not None else None
+        max_at = _as_aware_budapest(stock_docs_row[1])
+        watermarks.append(Watermark(source=source, entity="stock_docs", watermark=max_at, last_id=max_id))
         counts["stock_docs"] = int(stock_docs_row[2] or 0)
 
     if stock_levels_row and stock_levels_row[0] is not None:
-        seeded["snapshots"] = {
-            "version": 2,
-            "last_business_date": _date_iso(stock_levels_row[0]),
-            "max_at": _iso(stock_levels_row[0]),
-            "warehouse_count": int(stock_levels_row[1] or 0),
-        }
-        counts["snapshots"] = int(stock_levels_row[2] or 0)
+        max_at = _as_aware_budapest(stock_levels_row[0])
+        row_cnt = int(stock_levels_row[2] or 0)
+        watermarks.append(Watermark(source=source, entity="stock_levels", watermark=max_at, last_id=row_cnt))
+        counts["stock_levels"] = row_cnt
 
-    return seeded, counts
+    watermarks.sort(key=lambda w: w.entity)
+    return watermarks, counts
+
+
+def deduplicate_stock_snapshots(
+    records: list[DailyStockSnapshotRecord],
+) -> list[DailyStockSnapshotRecord]:
+    """Deduplicate records by PK `(snapshot_date, fs_warehouse_id, ingredient_name)` keeping last
+    so Postgres `ON CONFLICT DO UPDATE` never attempts to affect the same row twice in one batch.
+    """
+    deduped: dict[tuple[date, int, str], DailyStockSnapshotRecord] = {}
+    for rec in records:
+        key = (rec.snapshot_date, rec.fs_warehouse_id, rec.pk_ingredient_name)
+        deduped[key] = rec
+    return list(deduped.values())
 
 
 class PostgresStore:
-    """psycopg v3 repository strictly aligned with real `order-app-db` DDL + `012` contract."""
+    """psycopg v3 repository strictly aligned with real `order-app-db` + deployed `012` DDL."""
 
     def __init__(self, conn: Any) -> None:
         self._conn = conn
@@ -1072,54 +1032,56 @@ class PostgresStore:
         return exists
 
     # ------------------------------------------------------------------
-    # sync_ops orchestration (012_sync_ops_and_analytics.sql)
+    # sync_ops orchestration (REAL deployed 012_sync_ops_and_analytics.sql)
     # ------------------------------------------------------------------
     def start_sync_run(
         self,
         *,
-        source: str,
         kind: str,
         note: str | None = None,
-    ) -> uuid.UUID:
+        detail: dict[str, Any] | None = None,
+    ) -> int:
         with self._conn.cursor() as cur:
-            self._exec(cur, SQL_START_SYNC_RUN, (source, kind, note))
-            run_id = uuid.UUID(str(cur.fetchone()[0]))
+            self._exec(cur, SQL_START_SYNC_RUN, (kind, note, Jsonb(detail or {})))
+            run_id = int(cur.fetchone()[0])
         self._conn.commit()
         return run_id
 
     def finish_sync_run(
         self,
-        run_id: uuid.UUID,
+        run_id: int,
         *,
         status: str,
+        rows_in: int = 0,
+        rows_out: int = 0,
         note: str | None = None,
+        detail: dict[str, Any] | None = None,
     ) -> None:
         with self._conn.cursor() as cur:
-            self._exec(cur, SQL_FINISH_SYNC_RUN, (status, note, run_id))
+            self._exec(
+                cur,
+                SQL_FINISH_SYNC_RUN,
+                (status, rows_in, rows_out, note, Jsonb(detail or {}), run_id),
+            )
         self._conn.commit()
 
-    def start_sync_step(self, *, run_id: uuid.UUID, step: str) -> uuid.UUID:
+    def start_sync_step(self, *, run_id: int, step: str) -> int:
         with self._conn.cursor() as cur:
             self._exec(cur, SQL_START_SYNC_STEP, (run_id, step))
-            step_id = uuid.UUID(str(cur.fetchone()[0]))
+            step_id = int(cur.fetchone()[0])
         self._conn.commit()
         return step_id
 
     def finish_sync_step(
         self,
-        step_id: uuid.UUID,
+        step_id: int,
         *,
         status: str,
-        rows_read: int,
-        rows_written: int,
-        detail: str | None = None,
+        rows: int,
+        note: str | None = None,
     ) -> None:
         with self._conn.cursor() as cur:
-            self._exec(
-                cur,
-                SQL_FINISH_SYNC_STEP,
-                (status, rows_read, rows_written, detail, step_id),
-            )
+            self._exec(cur, SQL_FINISH_SYNC_STEP, (status, rows, note, step_id))
         self._conn.commit()
 
     def get_watermark(self, *, source: str, entity: str) -> Watermark | None:
@@ -1131,22 +1093,35 @@ class PostgresStore:
         return Watermark(
             source=str(row[0]),
             entity=str(row[1]),
-            watermark=str(row[2]),
-            rows_total=int(row[3]),
+            watermark=_as_aware_budapest(row[2]),
+            last_id=int(row[3]) if row[3] is not None else None,
         )
+
+    def get_watermarks_by_prefix(self, *, source: str, prefix: str) -> dict[str, Watermark]:
+        with self._conn.cursor() as cur:
+            self._exec(cur, SQL_GET_WATERMARKS_BY_PREFIX, (source, f"{prefix}%"))
+            rows = cur.fetchall()
+        out: dict[str, Watermark] = {}
+        for row in rows:
+            ent = str(row[1])
+            out[ent] = Watermark(
+                source=str(row[0]),
+                entity=ent,
+                watermark=_as_aware_budapest(row[2]),
+                last_id=int(row[3]) if row[3] is not None else None,
+            )
+        return out
 
     def upsert_watermark(
         self,
         *,
         source: str,
         entity: str,
-        watermark: str,
-        rows_delta: int,
-        replace_total: bool = False,
+        watermark: datetime | None,
+        last_id: int | None = None,
     ) -> None:
-        sql = SQL_SEED_WATERMARK if replace_total else SQL_UPSERT_WATERMARK
         with self._conn.cursor() as cur:
-            self._exec(cur, sql, (source, entity, watermark, rows_delta))
+            self._exec(cur, SQL_UPSERT_WATERMARK, (source, entity, watermark, last_id))
         self._conn.commit()
 
     def bootstrap_watermarks_from_db(
@@ -1155,8 +1130,8 @@ class PostgresStore:
         source: str = "fruitsys",
         dry_run: bool = False,
     ) -> WatermarkBootstrapResult:
-        """Read-only inspect existing `fruitsys_raw.receipts`, `fruitsys.workdays`,
-        `fruitsys.stock_docs`, `fruitsys.stock_levels` and idempotently seed `sync_ops.sync_watermarks`.
+        """Read-only inspect `fruitsys_raw.receipts`, `fruitsys.workdays`, `fruitsys.stock_docs`,
+        and `fruitsys.stock_levels` and idempotently seed native `sync_ops.sync_watermarks`.
         """
         with self._conn.cursor() as cur:
             self._exec(cur, SQL_BOOTSTRAP_RECEIPT_TERMINALS)
@@ -1167,42 +1142,47 @@ class PostgresStore:
             workdays_closed = cur.fetchall()
             self._exec(cur, SQL_BOOTSTRAP_WORKDAYS_LATEST_CLOSED)
             workdays_latest_closed = cur.fetchall()
-            self._exec(cur, SQL_BOOTSTRAP_WORKDAYS_OPEN)
-            workdays_open = cur.fetchall()
             self._exec(cur, SQL_BOOTSTRAP_STOCK_DOCS)
             stock_docs_row = cur.fetchone()
             self._exec(cur, SQL_BOOTSTRAP_STOCK_LEVELS)
             stock_levels_row = cur.fetchone()
 
-        seeded, counts = build_bootstrap_watermark_payloads(
+        watermarks, counts = build_bootstrap_watermarks(
             receipt_terminals=receipt_terminals,
             receipt_latest=receipt_latest,
             workdays_closed=workdays_closed,
             workdays_latest_closed=workdays_latest_closed,
-            workdays_open=workdays_open,
             stock_docs_row=stock_docs_row,
             stock_levels_row=stock_levels_row,
+            source=source,
         )
 
         if not dry_run:
             with self._conn.cursor() as cur:
-                for entity, payload in seeded.items():
-                    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+                for wm in watermarks:
                     self._exec(
                         cur,
-                        SQL_SEED_WATERMARK,
-                        (source, entity, encoded, counts.get(entity, 0)),
+                        SQL_UPSERT_WATERMARK,
+                        (wm.source, wm.entity, wm.watermark, wm.last_id),
                     )
             self._conn.commit()
 
+        seeded = {
+            wm.entity: {
+                "watermark": wm.watermark.isoformat() if wm.watermark is not None else None,
+                "last_id": wm.last_id,
+            }
+            for wm in watermarks
+        }
         return WatermarkBootstrapResult(seeded=seeded, rows_counted=counts, dry_run=dry_run)
 
     def record_sync_error(
         self,
         *,
-        run_id: uuid.UUID,
+        run_id: int | None,
+        source: str,
         entity: str,
-        source_pk: str | None,
+        ref: str | None,
         message: str,
         payload: Any,
     ) -> None:
@@ -1212,8 +1192,9 @@ class PostgresStore:
                 SQL_INSERT_SYNC_ERROR,
                 (
                     run_id,
+                    source,
                     entity,
-                    source_pk,
+                    ref,
                     message,
                     Jsonb(payload) if payload is not None else None,
                 ),
@@ -1223,22 +1204,42 @@ class PostgresStore:
     def record_dq_flag(
         self,
         *,
-        run_id: uuid.UUID,
         severity: str,
-        entity: str,
-        ref: str | None,
-        warehouse_id: int | None,
-        code: str,
-        detail: str | None,
+        kind: str,
+        entity_type: str,
+        entity_ref: str | None,
+        warehouse_id: int | None = None,
+        restaurant_id: int | None = None,
+        business_date: date | None = None,
+        label: str | None = None,
+        detail: dict[str, Any] | None = None,
+        value: Decimal | None = None,
     ) -> None:
         db_severity = severity if severity in {"P0", "P1", "P2"} else "P2"
         with self._conn.cursor() as cur:
             self._exec(
                 cur,
                 SQL_INSERT_DQ_FLAG,
-                (run_id, db_severity, entity, ref, warehouse_id, code, detail),
+                (
+                    db_severity,
+                    kind,
+                    entity_type,
+                    entity_ref,
+                    warehouse_id,
+                    restaurant_id,
+                    business_date,
+                    label,
+                    Jsonb(detail or {}),
+                    value,
+                ),
             )
         self._conn.commit()
+
+    def get_external_pos_warehouses(self) -> set[int]:
+        with self._conn.cursor() as cur:
+            self._exec(cur, SQL_SELECT_EXTERNAL_POS_LOCATIONS)
+            rows = cur.fetchall()
+        return {int(r[0]) for r in rows if r and r[0] is not None}
 
     # ------------------------------------------------------------------
     # fruitsys_raw.pages (skip write when content unchanged!)
@@ -1293,7 +1294,6 @@ class PostgresStore:
         if endpoint_name == "alapanyag_query":
             return self._upsert_ingredients(rows)
 
-        # For legacy master tables without UNIQUE constraints, skip rewrite if raw page is unchanged!
         if not changed_raw_page:
             return UpsertStats(upserted=0, skipped=len(rows))
 
@@ -1522,7 +1522,7 @@ class PostgresStore:
         return UpsertStats(upserted=upserted, skipped=skipped)
 
     # ------------------------------------------------------------------
-    # Daily Snapshots: purchase_prices, cost_calc, stock_levels (+ optional 012 daily_stock_snapshots)
+    # Daily Snapshots: purchase_prices, cost_calc, daily_stock_snapshots + stock_levels
     # ------------------------------------------------------------------
     def upsert_purchase_prices(
         self,
@@ -1586,30 +1586,32 @@ class PostgresStore:
     def upsert_daily_stock_snapshots(
         self, records: list[DailyStockSnapshotRecord]
     ) -> UpsertStats:
-        """Write daily stock snapshots into real `fruitsys.stock_levels` (keyed by warehouse_id x date)
-        AND optionally into `012` `fruitsys.daily_stock_snapshots` when present.
+        """Upsert deduplicated snapshots directly into deployed `fruitsys.daily_stock_snapshots`
+        (PK `(snapshot_date, warehouse_id, ingredient_name)`, feeding `analytics.mv_stock_valuation`)
+        AND refresh the date slice in `fruitsys.stock_levels`.
         """
         if not records:
             return UpsertStats(upserted=0, skipped=0)
 
+        deduped = deduplicate_stock_snapshots(records)
         by_slice: dict[tuple[int, date], list[DailyStockSnapshotRecord]] = {}
-        for rec in records:
+        for rec in deduped:
             by_slice.setdefault((rec.fs_warehouse_id, rec.snapshot_date), []).append(rec)
 
-        upserted = 0
+        upserted = skipped = 0
         with self._conn.cursor() as cur:
-            has_012_snaps = self._optional_table_exists(cur, "fruitsys.daily_stock_snapshots")
             for (wh_id, snap_date), slice_recs in by_slice.items():
                 self._exec(cur, SQL_DELETE_STOCK_LEVELS_SLICE, (wh_id, snap_date))
                 for rec in slice_recs:
+                    ing_name = rec.pk_ingredient_name
                     self._exec(
                         cur,
-                        SQL_INSERT_STOCK_LEVEL,
+                        SQL_UPSERT_DAILY_STOCK_SNAPSHOT,
                         (
+                            rec.snapshot_date,
                             rec.fs_warehouse_id,
-                            rec.at,
                             rec.fs_ingredient_id,
-                            rec.ingredient_name,
+                            ing_name,
                             rec.group_name,
                             rec.unit_code,
                             rec.book_qty,
@@ -1619,31 +1621,32 @@ class PostgresStore:
                             rec.vat_rate,
                         ),
                     )
-                    if has_012_snaps:
-                        self._exec(
-                            cur,
-                            SQL_UPSERT_DAILY_STOCK_SNAPSHOT,
-                            (
-                                rec.fs_warehouse_id,
-                                rec.snapshot_date,
-                                rec.fs_ingredient_id,
-                                rec.ingredient_name,
-                                rec.unit_code,
-                                rec.book_qty,
-                                rec.fifo_unit_cost,
-                                rec.last_unit_cost,
-                                rec.effective_value,
-                                rec.vat_rate,
-                                rec.dq_flag,
-                                rec.payload_hash,
-                            ),
-                        )
-                    upserted += 1
+                    if cur.rowcount > 0:
+                        upserted += 1
+                    else:
+                        skipped += 1
+                    self._exec(
+                        cur,
+                        SQL_INSERT_STOCK_LEVEL,
+                        (
+                            rec.fs_warehouse_id,
+                            rec.at,
+                            rec.fs_ingredient_id,
+                            ing_name,
+                            rec.group_name,
+                            rec.unit_code,
+                            rec.book_qty,
+                            rec.fifo_unit_cost,
+                            rec.last_unit_cost,
+                            rec.effective_value,
+                            rec.vat_rate,
+                        ),
+                    )
         self._conn.commit()
-        return UpsertStats(upserted=upserted, skipped=0)
+        return UpsertStats(upserted=upserted, skipped=skipped)
 
     # ------------------------------------------------------------------
-    # Recipes: current `fruitsys.recipe_lines` + SCD2 `fruitsys.recipe_versions` (012)
+    # Recipes: current `fruitsys.recipe_lines` + optional SCD2 `fruitsys.recipe_versions`
     # ------------------------------------------------------------------
     def apply_recipe_scd2(
         self,
@@ -1676,7 +1679,6 @@ class PostgresStore:
                     )
                     existing_map[rec_row.component_key] = rec_row
 
-                # 1. Close removed active recipes
                 for key, old in existing_map.items():
                     if key not in incoming_map:
                         eff_to = compute_scd2_close_date(old.effective_from, run_date)
@@ -1684,7 +1686,6 @@ class PostgresStore:
                         closed += 1
                         changed_any = True
 
-                # 2. Insert new or version-bump modified recipes
                 for key, rec in incoming_map.items():
                     old = existing_map.get(key)
                     ing_id = rec.fs_ingredient_id if rec.fs_ingredient_id is not None else (rec.fs_component_product_id or 0)
@@ -1759,7 +1760,6 @@ class PostgresStore:
                         inserted += 1
                         changed_any = True
 
-            # Refresh current active snapshot in real `fruitsys.recipe_lines` whenever changed
             if changed_any:
                 self._exec(cur, SQL_DELETE_RECIPE_LINES_BY_RESTAURANT, (fs_restaurant_id,))
                 for rec in incoming:
@@ -2000,7 +2000,8 @@ class PostgresStore:
         assert_allowed_sql(sql)
         if not _ALLOWED_ANALYTICS_REFRESH_RE.match(sql):
             raise ForbiddenSchemaError(
-                "Analytics refresh SQL must be a single `SELECT analytics.<fn>(...);` call"
+                "Analytics refresh SQL must be a single `SELECT analytics.<fn>(...);` call "
+                "(e.g. SELECT analytics.refresh_all(); or SELECT analytics.rebuild_dq_flags();)"
             )
         with self._conn.cursor() as cur:
             cur.execute(sql)

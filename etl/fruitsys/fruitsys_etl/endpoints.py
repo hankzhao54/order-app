@@ -1,16 +1,23 @@
-"""FruitSys endpoint catalog aligned 100% with real order-app-db (23 fruitsys.* + 2 fruitsys_raw.* tables).
+"""FruitSys endpoint catalog aligned 100% with real order-app-db + live-verified FruitSys wire protocols.
 
-Includes endpoints newly confirmed by mining historical captures from `fruitsys_raw.pages`:
-- CONFIRMED: `workdays` (`/raktar/munkanapvalasztas_munkanapfeltolt.php` + `var honapok` in `/raktar/szamlalista20.php`)
-- CONFIRMED: `receipts` (`/raktar/szamlalista20_master.php` with full query params & `nyomtatkep`/`afa*` fields)
-- CONFIRMED: `receipt_payments` (`/raktar/szamlalista_master.php?tipus=2`)
-- CONFIRMED: `keszlet.php` historical/per-warehouse POST form params (`storage`, `date`, `kiszt`, `raktarankent`)
-- CONFIRMED: `tranzakcio_tetel.php` real Kendo param (`masterfilter=<tranzakciolistaid>`, `pageIndex=-1`, `size=-1`)
-- PATHS MINED (params still require live verification before enabling):
-  - `daily_closing_payments`: `/raktar/zaras/penznemenkenti.php` (alt `/raktar/fizetesbontas_master.php`, `/raktar/zaras/osszevont.php`)
-  - `product_modifier_sales`: `/raktar/termek_forgalomfr_master.php` & `/raktar/modosito_master.php`
-  - `channel_delivery_sales`: `/raktar/zaras/ertekesites_csatornankent.php` (alt `/raktar/wolt_rendelesek_master.php`, `/raktar/netpincer_master.php`)
-  - `stock_movements_usage`: `/raktar/amozgas_master.php` (partial params `osszegzes`, `workdayfrom`, `workdayto`, `kisztip`)
+Live-verified endpoints against https://cloud.fruitsys.hu/raktar:
+- Workdays: `POST /raktar/munkanapvalasztas_munkanapfeltolt.php` `{etteid, irany: 0, ev, honap}`
+- Receipts: `GET /raktar/szamlalista20_master.php` `tipus=1, valtas=0, etterem, idoszak=-1,<munkanapid>, munkakezd, munkaveg, pageIndex, size=500, storno=0|1`
+- Receipt payments: `GET /raktar/szamlalista_master.php` `etterem, szamlakid, tipus=2`
+- Stock docs: `GET /raktar/tranzakcio_lista.php` (1-based pagination `pageIndex=1..N, size=2000`) &
+  `GET /raktar/tranzakcio_tetel.php` (`masterfilter=<tranzakciolistaid>, pageIndex=1..N, size=500`)
+- Recipes: `GET /raktar/recepturatetelek_query.php` (`etterem=<1..4>, pageIndex=1..N, size=5000`, positive size!)
+- Stock snapshots: `POST /raktar/keszlet.php` (`storage=<wh_id>, date='YYYY-MM-DD 23:59', kiszt='0', raktarankent='1'`)
+- HTML Kendo dataSource pages: `raktarak.php`, `alapanyagcsoportok.php`, `szallitok.php`, `beszerzesiarlista.php`
+- Non-fatal snapshot endpoint: `kalkulacios_query.php` (returns HTTP 500 with simple GET params; logged & skipped non-fatally)
+- Live-confirmed report endpoints (optional / override-activatable):
+  - `termek_forgalomfr_master.php` (GET)
+  - `modosito_master.php` (POST)
+  - `wolt_rendelesek_master.php` (GET)
+  - `netpincer_master.php` (GET)
+  - `amozgas_master.php` (GET)
+  - `zaras/osszevont.php` (POST)
+  - `zaras/ertekesites_csatornankent.php` (POST)
 """
 
 from __future__ import annotations
@@ -29,13 +36,14 @@ class EndpointSpec:
     path: str | None
     category: str  # master | recipe | snapshot | stock_doc | sales | pending_sales | pending_stock
     target_table: str
-    response_format: str = "json"  # json | html_griddata | html_honapok
+    response_format: str = "json"  # json | html_griddata | html_kendo_datasource
     http_method: str = "GET"  # GET | POST (strictly read-only query forms/AJAX)
     per_restaurant: bool = False
     per_workday: bool = False
     default_params: dict[str, Any] = field(default_factory=dict)
     extra_param_grid: dict[str, tuple[Any, ...]] = field(default_factory=dict)
     verified: bool = True
+    non_fatal: bool = False
     discovered_path: str | None = None
     description: str = ""
 
@@ -61,14 +69,16 @@ MASTER_ENDPOINTS: tuple[EndpointSpec, ...] = (
         path="/raktar/raktarak.php",
         category="master",
         target_table="fruitsys.warehouses",
-        description="Warehouses / sites master -> fruitsys.warehouses (includes Bistro=2, Tigris=3, Neo=5, TiKk=7, Time Out Market=11)",
+        response_format="html_kendo_datasource",
+        description="Warehouses master (HTML Kendo dataSource.data) -> fruitsys.warehouses",
     ),
     EndpointSpec(
         name="alapanyagcsoportok",
         path="/raktar/alapanyagcsoportok.php",
         category="master",
         target_table="fruitsys.ingredient_groups",
-        description="Ingredient groups master -> fruitsys.ingredient_groups",
+        response_format="html_kendo_datasource",
+        description="Ingredient groups master (HTML Kendo dataSource.data) -> fruitsys.ingredient_groups",
     ),
     EndpointSpec(
         name="alapanyag_query",
@@ -97,7 +107,8 @@ MASTER_ENDPOINTS: tuple[EndpointSpec, ...] = (
         path="/raktar/szallitok.php",
         category="master",
         target_table="fruitsys.suppliers",
-        description="Suppliers master -> fruitsys.suppliers",
+        response_format="html_kendo_datasource",
+        description="Suppliers master (HTML Kendo dataSource.data) -> fruitsys.suppliers",
     ),
     EndpointSpec(
         name="partneralapanyagmaster",
@@ -157,7 +168,7 @@ MASTER_ENDPOINTS: tuple[EndpointSpec, ...] = (
 )
 
 # ============================================================================
-# VERIFIED RECIPE ENDPOINT (1) -> fruitsys.recipe_lines + SCD2 recipe_versions
+# VERIFIED RECIPE ENDPOINT (1) -> 1-based positive pagination (size=5000)
 # ============================================================================
 
 RECIPE_ENDPOINTS: tuple[EndpointSpec, ...] = (
@@ -167,7 +178,11 @@ RECIPE_ENDPOINTS: tuple[EndpointSpec, ...] = (
         category="recipe",
         target_table="fruitsys.recipe_lines",
         per_restaurant=True,
-        description="BOM recipe lines per restaurant (etterem=1..4) -> fruitsys.recipe_lines + SCD2 fruitsys.recipe_versions",
+        default_params={"pageIndex": 1, "size": 5000},
+        description=(
+            "BOM recipe lines per restaurant (etterem=1..4, 1-based positive pagination pageIndex=1&size=5000) "
+            "-> fruitsys.recipe_lines (+ optional SCD2 fruitsys.recipe_versions)"
+        ),
     ),
 )
 
@@ -181,7 +196,8 @@ SNAPSHOT_ENDPOINTS: tuple[EndpointSpec, ...] = (
         path="/raktar/beszerzesiarlista.php",
         category="snapshot",
         target_table="fruitsys.purchase_prices",
-        description="Daily purchase price list snapshot -> fruitsys.purchase_prices",
+        response_format="html_kendo_datasource",
+        description="Daily purchase price list snapshot (HTML Kendo dataSource.data) -> fruitsys.purchase_prices",
     ),
     EndpointSpec(
         name="kalkulacios_query",
@@ -190,28 +206,33 @@ SNAPSHOT_ENDPOINTS: tuple[EndpointSpec, ...] = (
         target_table="fruitsys.cost_calc",
         per_restaurant=True,
         extra_param_grid={"tipus": ("1", "2")},
-        description="Daily recipe cost calculation per restaurant (etterem=1..4, tipus=1|2) -> fruitsys.cost_calc",
+        non_fatal=True,
+        description=(
+            "Daily recipe cost calculation per restaurant -> fruitsys.cost_calc "
+            "(non-fatal: live probe returns HTTP 500 on simple GET; logged to sync_errors without aborting run)"
+        ),
     ),
     EndpointSpec(
         name="keszlet",
         path="/raktar/keszlet.php",
         category="snapshot",
-        target_table="fruitsys.stock_levels",
+        target_table="fruitsys.daily_stock_snapshots",
         response_format="html_griddata",
+        http_method="POST",
         default_params={
-            "kiszt": "1",
+            "kiszt": "0",
             "raktarankent": "1",
         },
         description=(
-            "Daily book stock snapshot embedded as JS `var griddata = [...]` -> fruitsys.stock_levels "
-            "(+ optional 012 fruitsys.daily_stock_snapshots). Historical/per-warehouse POST params "
-            "confirmed from _disc_keszlet*: storage=<csv>, date='YYYY-MM-DD HH:MM:SS', kiszt=0|1|2, raktarankent=0|1"
+            "Daily book stock snapshot via live-verified POST /raktar/keszlet.php "
+            "{storage: <wh_id>, date: 'YYYY-MM-DD 23:59', kiszt: '0', raktarankent: '1'} "
+            "-> var griddata = [...] -> fruitsys.daily_stock_snapshots + fruitsys.stock_levels"
         ),
     ),
 )
 
 # ============================================================================
-# VERIFIED STOCK DOCUMENT ENDPOINTS (2)
+# VERIFIED STOCK DOCUMENT ENDPOINTS (2) -> 1-based pagination
 # ============================================================================
 
 STOCK_DOC_ENDPOINTS: tuple[EndpointSpec, ...] = (
@@ -220,23 +241,27 @@ STOCK_DOC_ENDPOINTS: tuple[EndpointSpec, ...] = (
         path="/raktar/tranzakcio_lista.php",
         category="stock_doc",
         target_table="fruitsys.stock_docs",
-        description="Stock document headers (supports 110-day backdating delta scan) -> fruitsys.stock_docs",
+        default_params={"pageIndex": 1, "size": 2000},
+        description=(
+            "Stock document headers with 1-based pagination (pageIndex=1..N, size=2000) "
+            "and 110-day backdating delta scan -> fruitsys.stock_docs"
+        ),
     ),
     EndpointSpec(
         name="tranzakcio_tetel",
         path="/raktar/tranzakcio_tetel.php",
         category="stock_doc",
         target_table="fruitsys.stock_doc_lines",
-        default_params={"pageIndex": -1, "size": -1},
+        default_params={"pageIndex": 1, "size": 500},
         description=(
-            "Stock document line items fetched selectively for new/changed headers -> fruitsys.stock_doc_lines "
-            "(confirmed Kendo param from tranzakciok.php: masterfilter=<tranzakciolistaid>)"
+            "Stock document line items fetched selectively for new/changed headers "
+            "(masterfilter=<tranzakciolistaid>, pageIndex=1..N, size=500) -> fruitsys.stock_doc_lines"
         ),
     ),
 )
 
 # ============================================================================
-# NEWLY CONFIRMED POS SALES ENDPOINTS (mined from fruitsys_raw.pages captures!)
+# LIVE-VERIFIED POS SALES ENDPOINTS (3)
 # ============================================================================
 
 CONFIRMED_SALES_ENDPOINTS: tuple[EndpointSpec, ...] = (
@@ -249,11 +274,10 @@ CONFIRMED_SALES_ENDPOINTS: tuple[EndpointSpec, ...] = (
         per_restaurant=True,
         verified=True,
         discovered_path="/raktar/munkanapvalasztas_munkanapfeltolt.php",
-        default_params={"page_path": "/raktar/szamlalista20.php"},
+        default_params={"irany": 0},
         description=(
-            "CONFIRMED #1a (from _discovery3/_discovery4): Munkanapok per restaurant via "
-            "embedded `var honapok` on /raktar/szamlalista20.php + POST /raktar/munkanapvalasztas_munkanapfeltolt.php "
-            "{etteid, irany: 1|2, ev, honap} -> fruitsys.workdays"
+            "LIVE-VERIFIED: POST /raktar/munkanapvalasztas_munkanapfeltolt.php "
+            "{etteid: <1..4>, irany: 0, ev: <year>, honap: <month>} -> fruitsys.workdays"
         ),
     ),
     EndpointSpec(
@@ -268,22 +292,13 @@ CONFIRMED_SALES_ENDPOINTS: tuple[EndpointSpec, ...] = (
         discovered_path="/raktar/szamlalista20_master.php",
         default_params={
             "tipus": 1,
-            "valtas": 4,
-            "kedvezmenyszuro": 0,
-            "termekszuro": "",
-            "pincerszur": 0,
-            "pincerszur2": 0,
-            "pultszur": 0,
-            "penzszur": -1,
-            "asztalszur": 0,
-            "ugyfelszur": 0,
-            "vipcsoportszur": 0,
-            "size": 50,
-            "storno": 0,
+            "valtas": 0,
+            "size": 500,
         },
         description=(
-            "CONFIRMED #1b (from _cap/_sample_szamla): POS receipts + nyomtatkep lines + afa* -> "
-            "fruitsys_raw.receipts + parsed fruitsys.receipt_lines (sliced by etterem x idoszak=-1,<munkanapid>)"
+            "LIVE-VERIFIED: GET /raktar/szamlalista20_master.php "
+            "(tipus=1, valtas=0, etterem=<1..4>, idoszak=-1,<munkanapid>, munkakezd, munkaveg, pageIndex, size=500, storno=0|1) "
+            "-> fruitsys_raw.receipts (with afa* preserved in extra) + fruitsys.receipt_lines"
         ),
     ),
     EndpointSpec(
@@ -297,76 +312,77 @@ CONFIRMED_SALES_ENDPOINTS: tuple[EndpointSpec, ...] = (
         verified=True,
         discovered_path="/raktar/szamlalista_master.php",
         default_params={"tipus": 2},
-        description=(
-            "CONFIRMED #1c (from _cap2/wolt_rendelesek/netpincer): Per-receipt payment breakdown "
-            "GET /raktar/szamlalista_master.php?etterem=<rid>&szamlakid=<id>&tipus=2"
-        ),
+        description="LIVE-VERIFIED: Per-receipt payment breakdown GET /raktar/szamlalista_master.php?etterem=<rid>&szamlakid=<id>&tipus=2",
     ),
 )
 
 # ============================================================================
-# REMAINING 4 PENDING PLUGGABLE ENDPOINTS
-# Paths were mined from legacy_discovery_dump.txt (`discovered_path`), while exact
-# runtime query params still require live verification before default activation.
-# Enable via FRUITSYS_ENDPOINTS_OVERRIDE_JSON or single-line path edit once verified.
+# LIVE-CONFIRMED REPORT ENDPOINTS (optional / pluggable via override)
+# Exact paths & HTTP methods recorded from live read-only probe; kept disabled by
+# default (`path=None`) so core daily sync runs fast and strictly deterministic.
 # ============================================================================
 
 PENDING_ENDPOINTS: tuple[EndpointSpec, ...] = (
     EndpointSpec(
         name="daily_closing_payments",
-        path=None,  # Mined path: /raktar/zaras/penznemenkenti.php (alt /raktar/fizetesbontas_master.php); params need live check
+        path=None,
         category="pending_sales",
         target_table="fruitsys_raw.pages",
+        http_method="POST",
         per_restaurant=True,
         per_workday=True,
         verified=False,
-        discovered_path="/raktar/zaras/penznemenkenti.php",
+        discovered_path="/raktar/zaras/osszevont.php",
+        default_params={"alt_paths": ["/raktar/zaras/penznemenkenti.php", "/raktar/fizetesbontas_master.php"]},
         description=(
-            "Pending #2 (path mined from lekerdezes.php/fizetesbontas.php, params need live check): "
-            "Napi zárások / Pénznemenkénti forgalom (alt: /raktar/fizetesbontas_master.php, /raktar/zaras/osszevont.php)"
+            "Live-confirmed report endpoint: POST /raktar/zaras/osszevont.php "
+            "(alt: /raktar/zaras/penznemenkenti.php, /raktar/fizetesbontas_master.php)"
         ),
     ),
     EndpointSpec(
         name="product_modifier_sales",
-        path=None,  # Mined paths: /raktar/termek_forgalomfr_master.php & /raktar/modosito_master.php; params need live check
+        path=None,
         category="pending_sales",
         target_table="fruitsys_raw.pages",
+        http_method="GET",
         per_restaurant=True,
         per_workday=True,
         verified=False,
         discovered_path="/raktar/termek_forgalomfr_master.php",
+        default_params={"modifier_path": "/raktar/modosito_master.php", "modifier_method": "POST"},
         description=(
-            "Pending #3 (path mined from termek_forgalomfr.php/modosito_forgalom.php, params need live check): "
-            "Termék forgalom (/raktar/termek_forgalomfr_master.php) & Módosító forgalom (/raktar/modosito_master.php)"
+            "Live-confirmed report endpoints: GET /raktar/termek_forgalomfr_master.php & "
+            "POST /raktar/modosito_master.php"
         ),
     ),
     EndpointSpec(
         name="channel_delivery_sales",
-        path=None,  # Mined path: /raktar/zaras/ertekesites_csatornankent.php (alt wolt_rendelesek_master.php / netpincer_master.php)
+        path=None,
         category="pending_sales",
         target_table="fruitsys_raw.pages",
+        http_method="POST",
         per_restaurant=True,
         per_workday=True,
         verified=False,
         discovered_path="/raktar/zaras/ertekesites_csatornankent.php",
+        default_params={"alt_paths": ["/raktar/wolt_rendelesek_master.php", "/raktar/netpincer_master.php"]},
         description=(
-            "Pending #4 (path mined from ertekesites_csatornankent.php/wolt_rendelesek.php/netpincer.php, params need live check): "
-            "Értékesítés csatornánként (Foodora / Wolt / dine-in)"
+            "Live-confirmed report endpoints: POST /raktar/zaras/ertekesites_csatornankent.php, "
+            "GET /raktar/wolt_rendelesek_master.php, GET /raktar/netpincer_master.php"
         ),
     ),
     EndpointSpec(
         name="stock_movements_usage",
-        path=None,  # Mined path: /raktar/amozgas_master.php (partial params osszegzes/workdayfrom/workdayto/kisztip); full params need live check
+        path=None,
         category="pending_stock",
         target_table="fruitsys_raw.pages",
+        http_method="GET",
         per_restaurant=True,
         per_workday=True,
         verified=False,
         discovered_path="/raktar/amozgas_master.php",
-        description=(
-            "Pending #5 (path mined from amozgas.php, full params & fogyas3.php need live check): "
-            "Alapanyag mozgás / Fogyás (/raktar/amozgas_master.php)"
-        ),
+        default_params={"params_hint": ["osszegzes", "workdayfrom", "workdayto", "kisztip"]},
+        description="Live-confirmed report endpoint: GET /raktar/amozgas_master.php",
     ),
 )
 

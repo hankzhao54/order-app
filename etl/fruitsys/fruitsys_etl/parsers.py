@@ -1,7 +1,8 @@
-"""Parsers for FruitSys Hungarian decimals, dates, Kendo JSON, keszlet.php griddata,
-`var honapok` workdays, `nyomtatkep` receipt lines, and canonical hashes.
+"""Parsers for FruitSys Hungarian decimals, dates, Kendo JSON, HTML Kendo `dataSource.data`,
+`keszlet.php` `var griddata`, `var honapok` workdays, `nyomtatkep` receipt lines, and canonical hashes.
 
-Aligned 100% with real `order-app-db` `fruitsys.*` (23 tables) & `fruitsys_raw.*` (2 tables).
+Aligned 100% with real `order-app-db` `fruitsys.*` (23 tables + `daily_stock_snapshots`)
+and `fruitsys_raw.*` (2 tables).
 """
 
 from __future__ import annotations
@@ -26,10 +27,15 @@ BUDAPEST_TZ = ZoneInfo("Europe/Budapest")
 _KENDO_DATE_RE = re.compile(r"/Date\((-?\d+)(?:[+-]\d{4})?\)/")
 _GRIDDATA_ASSIGN_RE = re.compile(r"(?:var|let|const)?\s*griddata\s*=\s*", re.IGNORECASE)
 _HONAPOK_ASSIGN_RE = re.compile(r"(?:var|let|const)?\s*honapok\s*=\s*", re.IGNORECASE)
+_KENDO_DATASOURCE_RE = re.compile(r"""["']?dataSource["']?\s*:\s*\{""", re.IGNORECASE)
+_KENDO_DATA_ARRAY_RE = re.compile(r"""["']?data["']?\s*:\s*\[""", re.IGNORECASE)
 _CURRENCY_SUFFIX_RE = re.compile(r"\s*(?:ft|huf)\s*$", re.IGNORECASE)
 _WHITESPACE_RE = re.compile(r"[\s\u00a0\u202f]+")
 
 # Exact keys already stored in dedicated columns of `fruitsys_raw.receipts`
+# NOTE: `afa*` keys (e.g. `afa1_1_27`, `afa5_1_27`, `afa1_1_5`, `afa2_1_27`) are intentionally NOT
+# in this set so EVERY `afa*` key is preserved inside `fruitsys_raw.receipts.extra` JSONB
+# for `analytics.mv_sales_daily` Nettó revenue calculation!
 _RECEIPT_TOP_LEVEL_KEYS = frozenset(
     {
         "etterem",
@@ -103,16 +109,7 @@ def to_huf_int(value: Decimal | int | None, *, default: int = 0) -> int:
 
 
 def parse_hu_decimal(value: Any, *, default: Decimal | None = None) -> Decimal | None:
-    """Parse Hungarian/standard decimal values cleanly into Decimal.
-
-    Examples:
-        "1,50" -> Decimal("1.50")
-        "1 234,56" -> Decimal("1234.56")
-        "1.234,56" -> Decimal("1234.56")
-        "1,234.56" -> Decimal("1234.56")
-        "1,5e-3" -> Decimal("0.0015")
-        "" / None / "-" -> default
-    """
+    """Parse Hungarian/standard decimal values cleanly into Decimal."""
     if value is None:
         return default
     if isinstance(value, bool):
@@ -253,6 +250,7 @@ def parse_timestamp(value: Any, *, default_tz: ZoneInfo | timezone = BUDAPEST_TZ
     except ValueError:
         for fmt in (
             "%Y-%m-%d %H:%M:%S",
+            "%Y-%m-%d %H:%M",
             "%Y.%m.%d %H:%M:%S",
             "%Y.%m.%d. %H:%M:%S",
             "%Y-%m-%d",
@@ -379,17 +377,10 @@ def _strip_js_trailing_commas(js_text: str) -> str:
     return "".join(out)
 
 
-def _extract_balanced_js_literal(html: str, assign_re: re.Pattern[str], open_ch: str, close_ch: str, label: str) -> Any:
-    match = assign_re.search(html)
-    if not match:
-        raise ParseError(f"Could not locate `{label}` in HTML")
-
-    start_idx = match.end()
-    n = len(html)
-    while start_idx < n and html[start_idx] in " \t\r\n":
-        start_idx += 1
-    if start_idx >= n or html[start_idx] != open_ch:
-        raise ParseError(f"Expected `{open_ch}` immediately after `{label}` in HTML")
+def _scan_balanced_from(text: str, start_idx: int, open_ch: str, close_ch: str, label: str) -> str:
+    n = len(text)
+    if start_idx >= n or text[start_idx] != open_ch:
+        raise ParseError(f"Expected `{open_ch}` for `{label}`")
 
     depth = 0
     in_str: str | None = None
@@ -400,8 +391,8 @@ def _extract_balanced_js_literal(html: str, assign_re: re.Pattern[str], open_ch:
 
     i = start_idx
     while i < n:
-        ch = html[i]
-        nxt = html[i + 1] if i + 1 < n else ""
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
 
         if in_line_comment:
             if ch == "\n":
@@ -449,8 +440,21 @@ def _extract_balanced_js_literal(html: str, assign_re: re.Pattern[str], open_ch:
 
     if end_idx is None:
         raise ParseError(f"Unterminated `{label}` literal in HTML")
+    return text[start_idx:end_idx]
 
-    raw_literal = html[start_idx:end_idx]
+
+def _extract_balanced_js_literal(
+    html: str, assign_re: re.Pattern[str], open_ch: str, close_ch: str, label: str
+) -> Any:
+    match = assign_re.search(html)
+    if not match:
+        raise ParseError(f"Could not locate `{label}` in HTML")
+
+    start_idx = match.end()
+    n = len(html)
+    while start_idx < n and html[start_idx] in " \t\r\n":
+        start_idx += 1
+    raw_literal = _scan_balanced_from(html, start_idx, open_ch, close_ch, label)
     cleaned = _strip_js_trailing_commas(raw_literal)
     try:
         return json.loads(cleaned)
@@ -475,9 +479,54 @@ def extract_keszlet_griddata(html: str) -> list[dict[str, Any]]:
     return rows
 
 
+def extract_kendo_datasource_data(body: str) -> list[dict[str, Any]]:
+    """Extract rows from live FruitSys HTML pages (`raktarak.php`, `alapanyagcsoportok.php`,
+    `szallitok.php`, `beszerzesiarlista.php`) that embed Kendo `"dataSource":{...,"data":[...]}`.
+
+    Falls back cleanly to:
+    1. Raw JSON response (if body starts with `[` or `{` and decodes as JSON),
+    2. `var griddata = [...]` (if present in HTML).
+    """
+    stripped = body.lstrip()
+    if stripped.startswith(("[", "{")):
+        try:
+            return unwrap_kendo_rows(json.loads(stripped))
+        except (json.JSONDecodeError, ParseError):
+            pass
+
+    if is_login_html(body, expect_json=False):
+        raise LoginRequiredError("Page returned login form HTML instead of Kendo dataSource")
+
+    best_rows: list[dict[str, Any]] | None = None
+    for ds_match in _KENDO_DATASOURCE_RE.finditer(body):
+        ds_open = ds_match.end() - 1
+        try:
+            ds_block = _scan_balanced_from(body, ds_open, "{", "}", "dataSource")
+        except ParseError:
+            continue
+        for data_match in _KENDO_DATA_ARRAY_RE.finditer(ds_block):
+            arr_open = data_match.end() - 1
+            try:
+                raw_arr = _scan_balanced_from(ds_block, arr_open, "[", "]", "dataSource.data")
+                parsed = json.loads(_strip_js_trailing_commas(raw_arr))
+            except (ParseError, json.JSONDecodeError):
+                continue
+            if isinstance(parsed, list) and all(isinstance(x, dict) for x in parsed):
+                if best_rows is None or len(parsed) > len(best_rows):
+                    best_rows = parsed
+
+    if best_rows is not None:
+        return best_rows
+
+    if _GRIDDATA_ASSIGN_RE.search(body):
+        return extract_keszlet_griddata(body)
+
+    raise ParseError("Could not locate Kendo `dataSource.data` array or `var griddata` in HTML")
+
+
 def extract_honapok_workdays(html: str) -> dict[int, dict[str, Any]]:
     """Extract embedded `var honapok = {"1": {"ev": ..., "honap": ..., "munkanapok": [...]}, ...}`
-    from `/raktar/szamlalista20.php` HTML (confirmed in legacy_discovery_dump.txt `_discovery4`).
+    from `/raktar/szamlalista20.php` HTML.
     """
     if is_login_html(html, expect_json=False):
         raise LoginRequiredError("szamlalista20.php returned login form HTML")
@@ -532,13 +581,7 @@ def parse_receipt_lines_text(
     restaurant_id: int,
     receipt_id: int,
 ) -> list[ReceiptLineRecord]:
-    """Parse FruitSys `nyomtatkep` / `fruitsys_raw.receipts.lines` text into `fruitsys.receipt_lines`.
-
-    Real FruitSys format observed in `_sample_szamla`:
-      `~1x~100~7530~Delivery Vörös Leves  adag`  -> parent line (line_no=1, menu_ref=None, is_sub=False)
-      `~1x~100~~   Sprite (990)`                 -> sub-item (line_no=2, menu_ref=1, is_sub=True, unit_price=None)
-      `~~100~-1501~Discount`                     -> discount line (qty=None, pct=100, unit_price=-1501, is_sub=False)
-    """
+    """Parse FruitSys `nyomtatkep` / `fruitsys_raw.receipts.lines` text into `fruitsys.receipt_lines`."""
     if not lines_text:
         return []
 
@@ -561,8 +604,9 @@ def parse_receipt_lines_text(
             pct = parse_hu_decimal(pct_raw.strip()) if pct_raw.strip() else None
             unit_price = parse_hu_decimal(price_raw.strip()) if price_raw.strip() else None
 
-            # Sub-items are indented with leading spaces (e.g. "   Sprite (990)") or have empty price under a menu item
-            is_sub = item_raw.startswith(" ") or (unit_price is None and current_parent_line_no is not None and qty is not None)
+            is_sub = item_raw.startswith(" ") or (
+                unit_price is None and current_parent_line_no is not None and qty is not None
+            )
             item_name = item_raw.strip()
             if not is_sub:
                 current_parent_line_no = line_no
@@ -584,7 +628,6 @@ def parse_receipt_lines_text(
                 )
             )
         else:
-            # Fallback for non-tilde plain lines
             is_sub = raw_line.startswith(" ")
             if not is_sub:
                 current_parent_line_no = line_no
@@ -646,13 +689,13 @@ def parse_receipt_lines_dicts(
 
 
 # ============================================================================
-# Normalized Domain Records aligned 100% with real `order-app-db` DDL
+# Normalized Domain Records aligned 100% with real `order-app-db` + `012` DDL
 # ============================================================================
 
 
 @dataclass(frozen=True, slots=True)
 class RecipeLineRecord:
-    """Matches real `fruitsys.recipe_lines` + SCD2 `fruitsys.recipe_versions`."""
+    """Matches real `fruitsys.recipe_lines` + optional SCD2 `fruitsys.recipe_versions`."""
 
     fs_restaurant_id: int
     fs_product_id: int
@@ -746,12 +789,14 @@ def parse_recipe_line(raw: dict[str, Any], *, fs_restaurant_id: int) -> RecipeLi
 
 @dataclass(frozen=True, slots=True)
 class DailyStockSnapshotRecord:
-    """Matches real `fruitsys.stock_levels` + optional `012` `fruitsys.daily_stock_snapshots`."""
+    """Matches real deployed `fruitsys.daily_stock_snapshots` (PK snapshot_date, warehouse_id, ingredient_name)
+    AND `fruitsys.stock_levels`.
+    """
 
     snapshot_date: date
     at: datetime
     fs_warehouse_id: int
-    fs_ingredient_id: int
+    fs_ingredient_id: int | None
     ingredient_name: str | None
     group_name: str | None
     book_qty: Decimal
@@ -764,6 +809,13 @@ class DailyStockSnapshotRecord:
     dq_flag: str | None
     payload_hash: str
     raw_payload: dict[str, Any]
+
+    @property
+    def pk_ingredient_name(self) -> str:
+        """Non-null ingredient_name satisfying PK (snapshot_date, warehouse_id, ingredient_name)."""
+        if self.ingredient_name:
+            return self.ingredient_name
+        return f"#{self.fs_ingredient_id}" if self.fs_ingredient_id is not None else "unknown"
 
     @property
     def effective_unit_cost(self) -> Decimal:
@@ -786,30 +838,35 @@ def parse_daily_stock_snapshot(
     snapshot_at: datetime | None = None,
     default_warehouse_id: int | None = None,
 ) -> DailyStockSnapshotRecord:
+    """Parse live `keszlet.php` `var griddata` rows (keys: `alapanyagcsoportnev`, `alapanyagnev`,
+    `kiszerelesnev`, `afa_ertek`, `keszleten`, `fifoar`, `utolsoar`, `alapanyag_id`, `ertek`, `utertek`)
+    as well as legacy aliases.
+    """
     fs_warehouse_id = parse_int(
         _pick(raw, "fs_warehouse_id", "raktarid", "raktar_id", "warehouse_id", default=default_warehouse_id),
         required=True,
         field_name="fs_warehouse_id",
     )
     fs_ingredient_id = parse_int(
-        _pick(raw, "fs_ingredient_id", "alapanyagid", "alapanyag_id", "id"),
-        required=True,
-        field_name="fs_ingredient_id",
+        _pick(raw, "alapanyag_id", "fs_ingredient_id", "alapanyagid", "id")
     )
-    book_qty = parse_hu_decimal(_pick(raw, "book_qty", "keszlet", "mennyiseg", "zaro", "qty"))
-    if book_qty is None:
-        raise ParseError("Missing book_qty/keszlet on daily stock snapshot row")
+    ingredient_name = _text(_pick(raw, "alapanyagnev", "ingredient_name", "nev", "megnevezes"))
+    if fs_ingredient_id is None and not ingredient_name:
+        raise ParseError("Missing both alapanyag_id and alapanyagnev on daily stock snapshot row")
 
-    ingredient_name = _text(_pick(raw, "ingredient_name", "alapanyagnev", "nev", "megnevezes"))
-    group_name = _text(_pick(raw, "group_name", "csoportnev", "alapanyagcsoport", "csoport"))
-    fifo_unit_cost = parse_hu_decimal(_pick(raw, "fifo_unit_cost", "fifo_price", "fifo_ar", "fifoar", "fifo"))
-    avg_unit_cost = parse_hu_decimal(_pick(raw, "avg_unit_cost", "atlagar", "atlag_ar", "egysegar"))
-    last_unit_cost = parse_hu_decimal(_pick(raw, "last_unit_cost", "last_price", "utolso_ar", "utolsoar"))
+    book_qty = parse_hu_decimal(_pick(raw, "keszleten", "book_qty", "keszlet", "mennyiseg", "zaro", "qty"))
+    if book_qty is None:
+        raise ParseError("Missing keszleten/keszlet/book_qty on daily stock snapshot row")
+
+    group_name = _text(_pick(raw, "alapanyagcsoportnev", "group_name", "csoportnev", "alapanyagcsoport", "csoport"))
+    fifo_unit_cost = parse_hu_decimal(_pick(raw, "fifoar", "fifo_unit_cost", "fifo_price", "fifo_ar", "fifo"))
+    avg_unit_cost = parse_hu_decimal(_pick(raw, "elszamoloar", "avg_unit_cost", "atlagar", "atlag_ar", "egysegar"))
+    last_unit_cost = parse_hu_decimal(_pick(raw, "utolsoar", "last_unit_cost", "last_price", "utolso_ar"))
     book_value_net = parse_hu_decimal(
-        _pick(raw, "book_value_net", "value", "ertek", "netto_ertek", "keszletertek")
+        _pick(raw, "ertek", "utertek", "book_value_net", "value", "netto_ertek", "keszletertek")
     )
-    vat_rate = parse_hu_decimal(_pick(raw, "vat_rate", "afa", "afakulcs"))
-    unit_code = _text(_pick(raw, "unit_code", "unit", "me", "mertekegyseg", "kiszerelesnev"))
+    vat_rate = parse_hu_decimal(_pick(raw, "afa_ertek", "vat_rate", "afa", "afakulcs"))
+    unit_code = _text(_pick(raw, "kiszerelesnev", "unit_code", "unit", "me", "mertekegyseg"))
 
     at_ts = snapshot_at or datetime(
         snapshot_date.year, snapshot_date.month, snapshot_date.day, 23, 59, 0, tzinfo=BUDAPEST_TZ
@@ -819,6 +876,7 @@ def parse_daily_stock_snapshot(
         "snapshot_date": snapshot_date,
         "fs_warehouse_id": fs_warehouse_id,
         "fs_ingredient_id": fs_ingredient_id,
+        "ingredient_name": ingredient_name,
         "book_qty": book_qty,
         "fifo_unit_cost": fifo_unit_cost,
         "avg_unit_cost": avg_unit_cost,
@@ -830,7 +888,7 @@ def parse_daily_stock_snapshot(
         snapshot_date=snapshot_date,
         at=at_ts,
         fs_warehouse_id=fs_warehouse_id,  # type: ignore[arg-type]
-        fs_ingredient_id=fs_ingredient_id,  # type: ignore[arg-type]
+        fs_ingredient_id=fs_ingredient_id,
         ingredient_name=ingredient_name,
         group_name=group_name,
         book_qty=book_qty,
@@ -1034,7 +1092,7 @@ class WorkdayRecord:
 
 
 def parse_workday(raw: dict[str, Any], *, fs_restaurant_id: int) -> WorkdayRecord:
-    """Parse a workday from either real FruitSys `honapok`/`munkanapvalasztas_munkanapfeltolt.php`
+    """Parse a workday from either live `munkanapvalasztas_munkanapfeltolt.php` (`irany=0`)
     (`{nyitas_ido, nyitzar, munkanapid, nap}`) or standard Kendo JSON rows.
     """
     fs_workday_id = parse_int(
@@ -1047,9 +1105,9 @@ def parse_workday(raw: dict[str, Any], *, fs_restaurant_id: int) -> WorkdayRecor
     opened_at = parse_timestamp(_pick(raw, "opened_at", "nyitas_ido", "nyitas"))
     closed_at = parse_timestamp(_pick(raw, "closed_at", "zaras_ido", "zaras"))
 
-    # Handle real FruitSys `nyitzar` format:
-    # - open:   "2026-12-08 11:00:13"
-    # - closed: "2026-12-07 11:09:54 - 2026-12-07 22:00:41"
+    # Live FruitSys `nyitzar` format:
+    # - open:   "2026-12-08 11:00:13" (no ' - ')
+    # - closed: "2026-12-27 11:35:09 - 2026-12-27 20:13:04" (split on ' - ')
     nyitzar = raw.get("nyitzar")
     if isinstance(nyitzar, str) and nyitzar.strip():
         if " - " in nyitzar:
@@ -1144,7 +1202,7 @@ def parse_receipt(
     default_warehouse_id: int | None = None,
     default_storno: bool = False,
 ) -> ReceiptRecord:
-    """Parse a receipt row from real `/raktar/szamlalista20_master.php` (or fixture JSON)."""
+    """Parse a receipt row from live `/raktar/szamlalista20_master.php` (preserving ALL `afa*` keys in `extra`)."""
     fs_receipt_id = parse_int(
         _pick(raw, "szamlakid", "fs_receipt_id", "szamlaid", "nyugtaid", "id"),
         required=True,
@@ -1176,7 +1234,7 @@ def parse_receipt(
     nktakrsz = _text(_pick(raw, "nktakrsz", "receipt_no", "szamlaszam"))
     vip = _text(_pick(raw, "vipcsoport", "vip"))
     ugyfelid = _text(_pick(raw, "ugyfelid"))
-    is_storno = parse_bool(_pick(raw, "is_storno", "storno", "sztorno"), default=default_storno)
+    is_storno = default_storno or parse_bool(_pick(raw, "is_storno", "storno", "sztorno"), default=False)
 
     nyomtatkep = raw.get("nyomtatkep") if "nyomtatkep" in raw else raw.get("lines")
     lines_text: str | None = nyomtatkep if isinstance(nyomtatkep, str) else None
@@ -1196,12 +1254,12 @@ def parse_receipt(
     else:
         parsed_lines = []
 
-    # Preserve VAT breakdown (`afa1_1_27`, `afa5_1_27`, `afa1_1_5`, `afa2_1_27`),
-    # card refs (`bk_tranzakcioszam`), delivery metadata, etc. in `extra` JSONB
+    # Preserve EVERY `afa*` key (even 0) plus all other non-column metadata inside `extra` JSONB
+    # so `analytics.mv_sales_daily` computes exact Nettó revenue!
     extra = {
         k: v
         for k, v in raw.items()
-        if k not in _RECEIPT_TOP_LEVEL_KEYS and v not in (None, "")
+        if k not in _RECEIPT_TOP_LEVEL_KEYS and (k.lower().startswith("afa") or v not in (None, ""))
     }
 
     return ReceiptRecord(
