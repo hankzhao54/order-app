@@ -54,10 +54,18 @@
 .group-head { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; padding: 0 0 8px; text-align: left; }
 .group-head.wrap { flex-wrap: wrap; }
 
-.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
-.stat { border-radius: var(--radius); padding: 12px 14px; border: 1px solid var(--border); background: var(--surface); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-bottom: 14px; }
+/* Each card is its own container so the value font scales to the card width,
+   never the viewport — big HUF figures (e.g. 1 835 914 062 Ft) stay inside the
+   card on both desktop and phone instead of spilling past the right border. */
+.stat { container-type: inline-size; min-width: 0; border-radius: var(--radius); padding: 12px 14px; border: 1px solid var(--border); background: var(--surface); overflow: hidden; }
 .stat.tone-neutral { background: var(--surface); color: var(--text); }
-.stat-value { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
+.stat-value {
+  font-size: clamp(1rem, 11.5cqi, 1.5rem);
+  font-weight: 700; letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .stat-label { font-size: 13px; opacity: 0.85; }
 
 .note {

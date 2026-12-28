@@ -18,7 +18,7 @@ export const hu: Record<MessageKey, string> = {
   'common.total': 'Összesen',
   'common.unit': 'egység',
 
-  'nav.dashboard': 'Áttekintés',
+  'nav.dashboard': 'Konyhaüzem',
   'nav.order': 'Rendelés',
   'nav.kitchen': 'Konyha',
   "nav.dispatch": "Kiszállítás",
@@ -28,7 +28,7 @@ export const hu: Record<MessageKey, string> = {
   'nav.labels': 'Címkék',
   'nav.history': 'Előzmények',
   'nav.reports': 'Riportok',
-  'nav.analytics': 'Elemzés',
+  'nav.analytics': 'Áttekintés',
   'nav.catalog': 'Termékek',
   'nav.suppliers': 'Beszállítók',
   'nav.locations': 'Helyszínek',

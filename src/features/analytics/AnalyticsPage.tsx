@@ -85,6 +85,11 @@ function Overview({ L, scope }: Props) {
   const k = o.kpis
   const single = storeId !== 'group' ? o.stores.find(s => s.restaurant_id === storeId) : null
   const light = k.food_cost_light
+  const scopeNote = single
+    ? L('storeNote').replace('{s}', single.store)
+    : L('consolidatedNote').replace('{n}', String(scope.restaurants.length))
+  const periodLabel = L(range === 'all' ? 'all' : `r${range}`)
+  const revLabel = `${L('revenue')} · ${single ? single.store : L('groupTotal')} · ${periodLabel}`
 
   return (
     <>
@@ -97,12 +102,16 @@ function Overview({ L, scope }: Props) {
             {o.stores.map(s => <option key={s.restaurant_id} value={s.restaurant_id}>{s.store}</option>)}
           </Select>
         )}
+        <span className="grow" />
         <span className="muted small">{fmtShortDate(o.from)} – {fmtShortDate(o.to)}</span>
       </div>
+      <p className={`note ${single ? 'note-accent' : 'note-info'} row gap-1`} style={{ marginBottom: 12 }}>
+        <span className="dot" /><b>{scopeNote}</b>
+      </p>
 
       {/* 8 morning KPIs */}
       <div className="stats">
-        <Stat value={huf(single ? single.revenue : k.revenue)} label={L('revenue')} />
+        <Stat value={huf(single ? single.revenue : k.revenue)} label={revLabel} />
         <Stat tone={k.revenue_delta_pct == null ? 'neutral' : k.revenue_delta_pct >= 0 ? 'ok' : 'bad'}
           value={k.revenue_delta_pct == null ? '—' : `${k.revenue_delta_pct > 0 ? '+' : ''}${k.revenue_delta_pct}%`} label={L('vsPrev')} />
         <Stat value={num(single ? single.receipts : k.receipts)} label={L('receipts')} />

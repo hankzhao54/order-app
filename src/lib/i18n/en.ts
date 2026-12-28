@@ -18,7 +18,7 @@ export const en = {
   'common.unit': 'unit',
 
   // shell / nav
-  'nav.dashboard': 'Dashboard',
+  'nav.dashboard': 'Kitchen Ops',
   'nav.order': 'Order',
   'nav.kitchen': 'Kitchen',
   "nav.dispatch": "Delivery",
@@ -28,7 +28,7 @@ export const en = {
   'nav.labels': 'Labels',
   'nav.history': 'History',
   'nav.reports': 'Reports',
-  'nav.analytics': 'Analytics',
+  'nav.analytics': 'Overview',
   'nav.catalog': 'Catalog',
   'nav.suppliers': 'Suppliers',
   'nav.locations': 'Locations',

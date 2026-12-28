@@ -5,10 +5,12 @@ import type { Lang } from '@/lib/i18n'
 type Dict = Record<string, string>
 
 const en: Dict = {
-  title: 'Analytics',
+  title: 'Business Overview',
+  consolidatedNote: 'Consolidated — all {n} stores combined',
+  storeNote: 'Single store: {s}',
   tabOverview: 'Overview & margin', tabSales: 'Sales', tabPurchasing: 'Purchasing & cost', tabInventory: 'Inventory & data health',
   net: 'Nettó (ex-VAT)', gross: 'Bruttó (incl. VAT)',
-  group: 'Group', byStore: 'By store', allStores: 'All stores',
+  group: 'Group', byStore: 'By store', allStores: 'All stores', groupTotal: 'Group total',
   core5: 'Core 5', all11: 'All 11',
   r30: '30 days', r90: '90 days', r12m: '12 months', all: 'All history',
   // overview KPIs
@@ -35,10 +37,12 @@ const en: Dict = {
 }
 
 const hu: Dict = {
-  title: 'Elemzés',
+  title: 'Üzleti áttekintés',
+  consolidatedNote: 'Összevont — mind a(z) {n} üzlet együtt',
+  storeNote: 'Egy üzlet: {s}',
   tabOverview: 'Áttekintés & árrés', tabSales: 'Értékesítés', tabPurchasing: 'Beszerzés & költség', tabInventory: 'Készlet & adatellenőrzés',
   net: 'Nettó', gross: 'Bruttó',
-  group: 'Csoport', byStore: 'Üzletenként', allStores: 'Összes üzlet',
+  group: 'Csoport', byStore: 'Üzletenként', allStores: 'Összes üzlet', groupTotal: 'Csoport összesen',
   core5: '5 fő raktár', all11: 'Mind a 11',
   r30: '30 nap', r90: '90 nap', r12m: '12 hónap', all: 'Teljes',
   revenue: 'Bevétel', vsPrev: 'előzőhöz', receipts: 'Nyugták', avgCheck: 'Átlagkosár', guests: 'Vendégek',
@@ -60,10 +64,12 @@ const hu: Dict = {
 }
 
 const zh: Dict = {
-  title: '经营分析',
+  title: '经营总览 Dashboard',
+  consolidatedNote: '集团合并视角 · 全部 {n} 家门店汇总',
+  storeNote: '单店视角：{s}',
   tabOverview: '总览与门店毛利', tabSales: '营业与销售', tabPurchasing: '采购与成本', tabInventory: '库存对账与数据体检',
   net: '净额 Nettó（不含税）', gross: '总额 Bruttó（含税）',
-  group: '集团合并', byStore: '单店', allStores: '全部门店',
+  group: '集团合并', byStore: '单店', allStores: '全部门店', groupTotal: '集团合计',
   core5: '核心 5 仓', all11: '全部 11 仓',
   r30: '30 天', r90: '90 天', r12m: '12 个月', all: '全部历史',
   revenue: '营业额', vsPrev: '较上期', receipts: '小票数', avgCheck: '客单价', guests: '客流',
