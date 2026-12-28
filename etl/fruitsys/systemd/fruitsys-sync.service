@@ -1,0 +1,24 @@
+[Unit]
+Description=FruitSys Daily Incremental ETL Sync (order-app-db)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=fruitsys
+Group=fruitsys
+WorkingDirectory=/opt/order-app/etl/fruitsys
+Environment=TZ=Europe/Budapest
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=/etc/fruitsys-etl/.env
+ExecStart=/opt/order-app/etl/fruitsys/.venv/bin/python -m fruitsys_etl sync
+MemoryMax=256M
+TimeoutStartSec=900
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/opt/order-app/etl/fruitsys
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=fruitsys-sync
