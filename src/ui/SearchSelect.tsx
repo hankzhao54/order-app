@@ -20,6 +20,7 @@ export function SearchSelect({
   ariaLabel?: string
 }) {
   const [open, setOpen] = useState(false)
+  const [dropUp, setDropUp] = useState(false)
   const [q, setQ] = useState('')
   const wrapRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -46,10 +47,21 @@ export function SearchSelect({
 
   function pick(v: string) { onChange(v); setOpen(false); setQ('') }
 
+  function toggle() {
+    setOpen(o => {
+      if (!o) {
+        // open upward when there isn't room below (e.g. a picker near the bottom of a sheet)
+        const r = wrapRef.current?.getBoundingClientRect()
+        if (r) setDropUp(window.innerHeight - r.bottom < 280 && r.top > 300)
+      }
+      return !o
+    })
+  }
+
   return (
-    <div className={`ss${open ? ' open' : ''}`} ref={wrapRef}>
+    <div className={`ss${open ? ' open' : ''}${dropUp ? ' up' : ''}`} ref={wrapRef}>
       <button type="button" className="ss-control" aria-label={ariaLabel} aria-haspopup="listbox" aria-expanded={open}
-        onClick={() => setOpen(o => !o)}>
+        onClick={toggle}>
         <span className={selected ? 'ss-val' : 'ss-val ss-ph'}>{selected ? selected.label : (placeholder || '—')}</span>
         <ChevronDown size={16} className="ss-caret" />
       </button>

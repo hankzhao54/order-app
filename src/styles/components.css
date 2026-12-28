@@ -22,14 +22,6 @@
 .btn-danger { background: var(--bad); color: #fff; }
 .btn-ok { background: var(--ok-soft); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 25%, transparent); }
 .btn-ok:hover:not(:disabled) { background: color-mix(in srgb, var(--ok-soft) 70%, var(--ok) 12%); }
-/* solid, prominent primary-action green (production "done & print") */
-.btn.btn-go { background: var(--ok); color: #fff; border-color: var(--ok); font-weight: 680;
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--ok) 35%, transparent); }
-.btn.btn-go:hover:not(:disabled) { filter: brightness(1.08); }
-.btn.btn-go:active:not(:disabled) { filter: brightness(0.92); transform: scale(0.98); }
-.btn.btn-go:disabled { opacity: 0.6; }
-.btn.btn-go[aria-busy="true"] { opacity: 0.9; filter: saturate(0.9); }
-.btn.btn-go.btn-lg { min-height: 54px; font-size: 17px; }
 .btn-warn { background: var(--warn-soft); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 25%, transparent); }
 .btn-ghost.text-bad { color: var(--bad); }
 .link-btn { background: none; border: 0; color: var(--accent); padding: 8px 0; font-weight: 560; }
