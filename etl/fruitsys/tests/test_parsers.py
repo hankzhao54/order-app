@@ -13,9 +13,13 @@ from fruitsys_etl.parsers import (
     extract_honapok_workdays,
     extract_kendo_datasource_data,
     extract_keszlet_griddata,
+    parse_bool,
     parse_daily_stock_snapshot,
     parse_date,
     parse_hu_decimal,
+    parse_inactive_flag,
+    parse_ingredient,
+    parse_product,
     parse_receipt,
     parse_stock_doc_header,
     parse_stock_doc_line,
@@ -250,6 +254,75 @@ def test_parse_stock_doc_line_exact_live_tranzakcio_tetel_keys() -> None:
     assert line.vat_rate == Decimal("27")
     assert line.fs_warehouse_id == 7
     assert line.warehouse_name == "TiKk Raktár"
+
+
+def test_hungarian_boolean_parsing_for_products_has_recipe_and_inactive() -> None:
+    """Verify Hungarian boolean parsing:
+    - vanreceptura: 'Igen' -> True, 'Nem' -> False, ' igen ' -> True
+    - inaktiv: 'Inaktív' -> inactive=True, 'Aktív' -> inactive=False
+    - parse_ingredient also honors vanreceptura
+    """
+    assert parse_bool("Igen") is True
+    assert parse_bool(" igen ") is True
+    assert parse_bool("Nem") is False
+    assert parse_bool(" NEM ") is False
+    assert parse_bool("Aktív") is True
+    assert parse_bool("t") is True
+    assert parse_bool("f") is False
+    assert parse_bool("", default=False) is False
+    assert parse_bool(None, default=False) is False
+
+    assert parse_inactive_flag("Inaktív") is True
+    assert parse_inactive_flag("inaktiv") is True
+    assert parse_inactive_flag("Aktív") is False
+    assert parse_inactive_flag("aktiv") is False
+    assert parse_inactive_flag("1") is True
+    assert parse_inactive_flag("0") is False
+
+    prod_yes = parse_product(
+        {
+            "termekid": "501",
+            "nev": "Tonkotsu Ramen",
+            "kategoria": "Ramen",
+            "afanev": "27%",
+            "kiszerelesnev": "db",
+            "ar": "4 290,00",
+            "inaktiv": "Aktív",
+            "vanreceptura": "Igen",
+        },
+        fs_restaurant_id=1,
+    )
+    assert prod_yes.has_recipe is True
+    assert prod_yes.inactive is False
+    assert prod_yes.price == Decimal("4290.00")
+
+    prod_no = parse_product(
+        {
+            "termekid": "502",
+            "nev": "Régi Cola",
+            "inaktiv": "Inaktív",
+            "vanreceptura": "Nem",
+        },
+        fs_restaurant_id=1,
+    )
+    assert prod_no.has_recipe is False
+    assert prod_no.inactive is True
+
+    prod_mixed = parse_product(
+        {
+            "termekid": "503",
+            "nev": "Gyoza",
+            "vanreceptura": " igen ",
+        },
+        fs_restaurant_id=2,
+    )
+    assert prod_mixed.has_recipe is True
+    assert prod_mixed.inactive is False
+
+    ing_yes = parse_ingredient({"alapanyagid": "88", "nev": "Chili olaj", "vanreceptura": "Igen"})
+    ing_no = parse_ingredient({"alapanyagid": "89", "nev": "Só", "vanreceptura": "Nem"})
+    assert ing_yes.has_recipe is True
+    assert ing_no.has_recipe is False
 
 
 def test_terminal_prefix_of_and_canonical_hash() -> None:

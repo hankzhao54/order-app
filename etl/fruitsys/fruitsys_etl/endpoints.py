@@ -23,9 +23,106 @@ Live-verified endpoints against https://cloud.fruitsys.hu/raktar:
 from __future__ import annotations
 
 import json
+import posixpath
+import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlsplit
+
+from fruitsys_etl.exceptions import ForbiddenEndpointError
+
+
+# ============================================================================
+# P0 HARD BLACKLIST GUARDRAIL (NEVER ALLOW MUTATING / FOGYAS* ENDPOINTS)
+# ============================================================================
+
+_FORBIDDEN_BASENAME_PATTERNS: tuple[re.Pattern[str], ...] = (
+    # Block ANY *fogyas*.php (fogyas3.php, fogyas.php, fogyas_megtekint.php, stat_fogyas.php, ...)
+    re.compile(r".*fogyas.*\.php$", re.IGNORECASE),
+    # Block FruitSys write/save/delete/trigger/mutation endpoints
+    re.compile(r".*_ment.*\.php$", re.IGNORECASE),
+    re.compile(r".*mentes.*\.php$", re.IGNORECASE),
+    re.compile(r".*torol.*\.php$", re.IGNORECASE),
+    re.compile(r".*delete.*\.php$", re.IGNORECASE),
+    re.compile(r".*save.*\.php$", re.IGNORECASE),
+    re.compile(r".*insert.*\.php$", re.IGNORECASE),
+    re.compile(r".*update.*\.php$", re.IGNORECASE),
+    re.compile(r".*create.*\.php$", re.IGNORECASE),
+    re.compile(r"^dblevet.*\.php$", re.IGNORECASE),
+    re.compile(r"^edituser.*\.php$", re.IGNORECASE),
+    re.compile(r"^szamlaimport_nav.*\.php$", re.IGNORECASE),
+)
+
+_FORBIDDEN_EXACT_BASENAMES: frozenset[str] = frozenset(
+    {
+        "bevetelezes.php",
+        "atvetelezes.php",
+        "kivetelezes.php",
+        "selejtezes.php",
+        "felfozes.php",
+        "leltar.php",
+        "reszstand.php",
+    }
+)
+
+
+def normalize_fruitsys_path(url_or_path: str) -> str:
+    """Normalize URL/path: strip scheme/host/query, unquote up to 2 passes, normalize slashes and dot segments."""
+    raw = str(url_or_path or "").strip().replace("\\", "/")
+    parsed = urlsplit(raw)
+    decoded = parsed.path or ""
+    for _ in range(2):
+        nxt = unquote(decoded)
+        if nxt == decoded:
+            break
+        decoded = nxt
+    decoded = decoded.replace("\\", "/")
+    decoded = re.sub(r"/+", "/", decoded)
+    if not decoded:
+        return ""
+    norm = posixpath.normpath(decoded)
+    # posixpath.normpath preserves '//' only when there are exactly two leading slashes; collapse again
+    norm = re.sub(r"/+", "/", norm)
+    return norm.lower()
+
+
+def assert_safe_fruitsys_path(method: str, url_or_path: str) -> None:
+    """P0 defense-in-depth guardrail blocking ANY HTTP request to forbidden FruitSys endpoints.
+
+    Raises `ForbiddenEndpointError` BEFORE any bytes are sent over the wire.
+    """
+    norm_path = normalize_fruitsys_path(url_or_path)
+    if not norm_path:
+        return
+
+    segments = [seg for seg in norm_path.split("/") if seg]
+    basename = posixpath.basename(norm_path)
+    candidates = list(segments)
+    if basename and basename not in candidates:
+        candidates.append(basename)
+
+    for token in candidates:
+        if token in _FORBIDDEN_EXACT_BASENAMES:
+            raise ForbiddenEndpointError(
+                f"Blocked forbidden FruitSys endpoint ({method.upper()} {url_or_path!r} -> {norm_path!r}): "
+                f"exact blacklist match {token!r}"
+            )
+        for pat in _FORBIDDEN_BASENAME_PATTERNS:
+            if pat.fullmatch(token):
+                raise ForbiddenEndpointError(
+                    f"Blocked forbidden FruitSys endpoint ({method.upper()} {url_or_path!r} -> {norm_path!r}): "
+                    f"matched pattern {pat.pattern!r}"
+                )
+
+
+def is_safe_fruitsys_path(method: str, url_or_path: str) -> bool:
+    """Return True if the FruitSys path passes `assert_safe_fruitsys_path`, False if blacklisted."""
+    try:
+        assert_safe_fruitsys_path(method, url_or_path)
+    except ForbiddenEndpointError:
+        return False
+    return True
 
 
 @dataclass(frozen=True, slots=True)
@@ -431,6 +528,9 @@ class EndpointRegistry:
         for name, cfg in merged.items():
             if isinstance(cfg, str):
                 cfg = {"path": cfg}
+            override_path = cfg.get("path")
+            if override_path:
+                assert_safe_fruitsys_path(str(cfg.get("http_method", "GET")), str(override_path))
             if name in self._endpoints:
                 current = self._endpoints[name]
                 new_default_params = dict(current.default_params)

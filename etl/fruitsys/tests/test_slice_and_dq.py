@@ -612,3 +612,150 @@ def test_historical_keszlet_backfill_skips_existing_dates_and_only_updates_stock
     # fruitsys.stock_levels was ONLY updated for the latest date (2026-12-11), NOT 2026-12-10!
     assert store.stock_levels_dates_updated == [date(2026, 12, 11)]
     assert {d for (d, _, _) in store.stock_levels} == {date(2026, 12, 11)}
+
+
+def test_refresh_snapshot_date_force_refetches_historical_without_touching_stock_levels_or_dq_flags() -> None:
+    """Verify --refresh-snapshot-date 2026-12-08 --only snapshots:
+    - Force-fetches 2026-12-08 even though 2026-12-08 already exists in daily_stock_snapshots
+    - Upserts updated values into daily_stock_snapshots for 2026-12-08
+    - Does NOT overwrite stock_levels (which stays at today 2026-12-28)
+    - Does NOT insert historical rows into sync_ops.dq_flags (or erase today's existing flags)
+    """
+    from fruitsys_etl.parsers import extract_keszlet_griddata, parse_daily_stock_snapshot
+
+    requests_seen: list[tuple[str, str]] = []
+    updated_keszlet_html = KESZLET_HTML_SAMPLE.replace('"24,50"', '"99,00"')
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests_seen.append((request.method, request.url.path))
+        if request.url.path == "/raktar/index.php":
+            return httpx.Response(200, text=AUTHENTICATED_INDEX_HTML)
+        if request.url.path == "/raktar/keszlet.php":
+            form = parse_qs(request.content.decode("utf-8"))
+            assert form["date"] == ["2026-12-08 23:59"]
+            return httpx.Response(200, text=updated_keszlet_html)
+        return httpx.Response(404)
+
+    settings = Settings(
+        username="ro",
+        password="pw",
+        restaurant_ids=(1,),
+        snapshot_warehouse_ids=(2,),
+        rate_limit_min_ms=0,
+        rate_limit_max_ms=0,
+    )
+    store = InMemoryStore()
+    sample_rows = extract_keszlet_griddata(KESZLET_HTML_SAMPLE)
+    # Pre-seed BOTH 2026-12-08 (old value 24.50) and 2026-12-28 (today in stock_levels)
+    store.upsert_daily_stock_snapshots(
+        [parse_daily_stock_snapshot(r, snapshot_date=date(2026, 12, 8)) for r in sample_rows],
+        update_stock_levels=False,
+    )
+    store.upsert_daily_stock_snapshots(
+        [parse_daily_stock_snapshot(r, snapshot_date=date(2026, 12, 28)) for r in sample_rows],
+        update_stock_levels=True,
+    )
+    store.stock_levels_dates_updated.clear()
+    # Pre-seed a current-day fruitsys_etl DQ flag to prove historical refresh doesn't touch or duplicate dq_flags
+    store.record_dq_flag(
+        severity="P0",
+        kind="EXISTING_TODAY_FLAG",
+        entity_type="daily_stock_snapshot",
+        entity_ref="today:1",
+        business_date=date(2026, 12, 28),
+        label="Today flag",
+    )
+
+    client = FruitSysClient(
+        base_url=settings.base_url,
+        username="ro",
+        password="pw",
+        rate_limit_min_ms=0,
+        rate_limit_max_ms=0,
+        transport=httpx.MockTransport(handler),
+        sleep_fn=lambda _: None,
+    )
+    runner = FruitSysSyncRunner(settings=settings, client=client, store=store)
+
+    with client:
+        summary = runner.run(
+            SyncOptions(
+                run_date=date(2026, 12, 28),
+                refresh_snapshot_dates=(date(2026, 12, 8),),
+                only_stages=frozenset({"snapshots"}),
+            )
+        )
+
+    assert summary.status == "succeeded"
+    # Strictly fetched keszlet.php (skipped beszerzesiarlista & kalkulacios_query for historical refresh)
+    non_login_paths = [p for m, p in requests_seen if not (m == "POST" and p == "/raktar/index.php")]
+    assert non_login_paths == ["/raktar/keszlet.php"]
+    # 2026-12-08 snapshot was updated from 24.50 -> 99.00!
+    assert (
+        store.daily_stock_snapshots[(date(2026, 12, 8), 2, "Ramen tészta [friss]; 160g/adag")].book_qty
+        == Decimal("99.00")
+    )
+    # stock_levels was NOT overwritten — stays cleanly on 2026-12-28!
+    assert store.stock_levels_dates_updated == []
+    assert {d for (d, _, _) in store.stock_levels} == {date(2026, 12, 28)}
+    # sync_ops.dq_flags was NOT spammed with historical 2026-12-08 flags and preserved today's flag!
+    assert len(store.dq_flags) == 1
+    assert store.dq_flags[0]["kind"] == "EXISTING_TODAY_FLAG"
+
+
+def test_daily_etl_dq_flags_replace_prior_fruitsys_etl_flags_without_accumulating() -> None:
+    """Consecutive daily runs replace prior source='fruitsys_etl' DQ flags instead of accumulating duplicates,
+    while leaving non-ETL flags (e.g. source='analytics.rebuild') intact.
+    """
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/raktar/index.php":
+            return httpx.Response(200, text=AUTHENTICATED_INDEX_HTML)
+        if request.url.path in {"/raktar/beszerzesiarlista.php", "/raktar/kalkulacios_query.php"}:
+            return httpx.Response(200, json=[])
+        if request.url.path == "/raktar/keszlet.php":
+            return httpx.Response(200, text=KESZLET_HTML_SAMPLE)
+        return httpx.Response(404)
+
+    settings = Settings(
+        username="ro",
+        password="pw",
+        restaurant_ids=(1,),
+        snapshot_warehouse_ids=(2,),
+        rate_limit_min_ms=0,
+        rate_limit_max_ms=0,
+    )
+    store = InMemoryStore()
+    # Seed an analytics.rebuild flag that must NOT be deleted by fruitsys_etl
+    store.dq_flags.append(
+        {
+            "severity": "P1",
+            "kind": "ANALYTICS_RULE",
+            "entity_type": "stock",
+            "entity_ref": "a1",
+            "source": "analytics.rebuild",
+        }
+    )
+
+    client = FruitSysClient(
+        base_url=settings.base_url,
+        username="ro",
+        password="pw",
+        rate_limit_min_ms=0,
+        rate_limit_max_ms=0,
+        transport=httpx.MockTransport(handler),
+        sleep_fn=lambda _: None,
+    )
+    runner = FruitSysSyncRunner(settings=settings, client=client, store=store)
+
+    with client:
+        runner.run(SyncOptions(run_date=date(2026, 12, 27), only_stages=frozenset({"snapshots"})))
+        etl_flags_after_run1 = [f for f in store.dq_flags if f["source"] == "fruitsys_etl"]
+        assert len(etl_flags_after_run1) == 4
+
+        runner.run(SyncOptions(run_date=date(2026, 12, 28), only_stages=frozenset({"snapshots"})))
+        etl_flags_after_run2 = [f for f in store.dq_flags if f["source"] == "fruitsys_etl"]
+        analytics_flags = [f for f in store.dq_flags if f["source"] == "analytics.rebuild"]
+        assert len(etl_flags_after_run2) == 4
+        assert all(f["business_date"] == date(2026, 12, 28) for f in etl_flags_after_run2)
+        assert len(analytics_flags) == 1

@@ -264,3 +264,125 @@ def test_backoff_exhausted_raises_fruitsys_error() -> None:
     with client, pytest.raises(FruitSysError, match="HTTP 500"):
         client.get_json("/raktar/afa_query.php")
     assert sleeps == [2.0, 6.0, 15.0]
+
+
+@pytest.mark.parametrize(
+    "blocked_url",
+    [
+        "fogyas3.php",
+        "/raktar/fogyas3.php",
+        "/raktar/FOGYAS3.PHP?ette=1",
+        "https://cloud.fruitsys.hu/raktar/FOGYAS3.PHP?ette=1",
+        "/raktar/fogyas.php",
+        "/raktar/fogyas_megtekint.php",
+        "/raktar/sub/../fogyas3.php",
+        "/raktar/%66ogyas3.php",
+        "/raktar/%2566ogyas3.php",
+        "/raktar/stat_fogyas.php",
+        "/raktar/zaras_ment.php",
+        "/raktar/zaras_mentes.php",
+        "/raktar/termek_mentes.php",
+        "/raktar/tetel_torol.php",
+        "/raktar/item_delete.php",
+        "/raktar/order_save.php",
+        "/raktar/doc_insert.php",
+        "/raktar/price_update.php",
+        "/raktar/user_create.php",
+        "/raktar/dblevet.php",
+        "/raktar/dblevet_run.php",
+        "/raktar/edituser.php",
+        "/raktar/edituser_pw.php",
+        "/raktar/szamlaimport_nav.php",
+        "/raktar/bevetelezes.php",
+        "/raktar/atvetelezes.php",
+        "/raktar/kivetelezes.php",
+        "/raktar/selejtezes.php",
+        "/raktar/felfozes.php",
+        "/raktar/leltar.php",
+        "/raktar/reszstand.php",
+    ],
+)
+def test_p0_hard_blacklist_blocks_get_post_and_raw_httpx_with_zero_wire_traffic(
+    blocked_url: str,
+) -> None:
+    """P0 guardrail: blacklisted endpoints raise ForbiddenEndpointError with ZERO bytes sent over transport."""
+    from fruitsys_etl import ForbiddenEndpointError as ExportedForbiddenEndpointError
+    from fruitsys_etl.endpoints import EndpointRegistry, assert_safe_fruitsys_path
+    from fruitsys_etl.exceptions import ForbiddenEndpointError
+
+    assert ExportedForbiddenEndpointError is ForbiddenEndpointError
+
+    wire_calls: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        wire_calls.append((request.method, str(request.url)))
+        return httpx.Response(200, text=AUTHENTICATED_INDEX_HTML)
+
+    for method in ("GET", "POST", "HEAD", "DELETE"):
+        with pytest.raises(ForbiddenEndpointError):
+            assert_safe_fruitsys_path(method, blocked_url)
+
+    client = FruitSysClient(
+        base_url="https://cloud.fruitsys.hu",
+        username="readonly",
+        password="secret",
+        rate_limit_min_ms=0,
+        rate_limit_max_ms=0,
+        transport=httpx.MockTransport(handler),
+        sleep_fn=lambda _: None,
+    )
+    with client:
+        with pytest.raises(ForbiddenEndpointError):
+            client.get_json(blocked_url)
+        with pytest.raises(ForbiddenEndpointError):
+            client.get_html(blocked_url)
+        with pytest.raises(ForbiddenEndpointError):
+            client.post_form_json(blocked_url, data={"ette": "1"})
+        with pytest.raises(ForbiddenEndpointError):
+            client.post_form_html(blocked_url, data={"ette": "1"})
+        with pytest.raises(ForbiddenEndpointError):
+            client.head(blocked_url)
+        # Defense-in-depth httpx event_hooks guard even on raw client._client calls!
+        with pytest.raises(ForbiddenEndpointError):
+            client._client.get(blocked_url)
+        with pytest.raises(ForbiddenEndpointError):
+            client._client.post(blocked_url, data={"x": "1"})
+
+    assert wire_calls == []
+
+    # EndpointRegistry overrides must also reject blacklisted paths
+    reg = EndpointRegistry()
+    with pytest.raises(ForbiddenEndpointError):
+        reg.apply_overrides(overrides_dict={"stock_movements_usage": {"path": blocked_url}})
+
+
+@pytest.mark.parametrize(
+    ("method", "allowed_path"),
+    [
+        ("POST", "/raktar/index.php"),
+        ("POST", "/raktar/keszlet.php"),
+        ("POST", "/raktar/munkanapvalasztas_munkanapfeltolt.php"),
+        ("POST", "/raktar/modosito_master.php"),
+        ("GET", "/raktar/tranzakcio_lista.php"),
+        ("GET", "/raktar/tranzakcio_tetel.php"),
+        ("GET", "/raktar/szamlalista20.php"),
+        ("GET", "/raktar/szamlalista20_master.php"),
+        ("GET", "/raktar/szamlalista_master.php"),
+        ("GET", "/raktar/afa_query.php"),
+        ("GET", "/raktar/alapanyag_query.php"),
+        ("GET", "/raktar/termek_query.php"),
+        ("GET", "/raktar/recepturatetelek_query.php"),
+        ("GET", "/raktar/amozgas_master.php"),
+        ("GET", "/raktar/raktarak.php"),
+        ("GET", "/raktar/alapanyagcsoportok.php"),
+        ("GET", "/raktar/szallitok.php"),
+        ("GET", "/raktar/beszerzesiarlista.php"),
+        ("POST", "/raktar/zaras/osszevont.php"),
+        ("POST", "/raktar/zaras/ertekesites_csatornankent.php"),
+        ("POST", "/raktar/zaras/penznemenkenti.php"),
+    ],
+)
+def test_p0_blacklist_allows_all_verified_readonly_endpoints(method: str, allowed_path: str) -> None:
+    from fruitsys_etl.endpoints import assert_safe_fruitsys_path
+
+    assert_safe_fruitsys_path(method, allowed_path)

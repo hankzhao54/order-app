@@ -11,6 +11,7 @@ from typing import Any
 from urllib.parse import urljoin, urlparse
 
 from fruitsys_etl.client import FruitSysClient
+from fruitsys_etl.endpoints import assert_safe_fruitsys_path, is_safe_fruitsys_path
 
 TARGET_MENU_LABELS: dict[str, tuple[str, ...]] = {
     "workdays": ("munkanapok", "munkanap"),
@@ -31,7 +32,7 @@ TARGET_MENU_LABELS: dict[str, tuple[str, ...]] = {
         "netpincer",
         "wolt",
     ),
-    "stock_movements_usage": ("alapanyag mozgas", "amozgas", "fogyas", "keszlet mozgas"),
+    "stock_movements_usage": ("alapanyag mozgas", "amozgas", "keszlet mozgas"),
 }
 
 _KENDO_READ_URL_RE = re.compile(
@@ -190,13 +191,13 @@ def _extract_script_urls(html: str, current_page: str) -> tuple[list[str], list[
 
     for m in _KENDO_READ_URL_RE.finditer(html):
         norm = _normalize_raktar_path(m.group(1), current_page)
-        if norm and norm not in seen_kendo:
+        if norm and norm not in seen_kendo and is_safe_fruitsys_path("GET", norm):
             seen_kendo.add(norm)
             kendo_urls.append(norm)
 
     for m in _AJAX_URL_RE.finditer(html):
         norm = _normalize_raktar_path(m.group(1), current_page)
-        if norm and norm not in seen_ajax:
+        if norm and norm not in seen_ajax and is_safe_fruitsys_path("GET", norm):
             seen_ajax.add(norm)
             ajax_urls.append(norm)
 
@@ -219,6 +220,10 @@ def discover_endpoints(
     keszlet_path: str = "/raktar/keszlet.php",
 ) -> DiscoveryReport:
     """Crawl FruitSys navigation and target report pages using strictly read-only GET requests."""
+    # Explicit blacklisted entry/target paths raise ForbiddenEndpointError immediately
+    assert_safe_fruitsys_path("GET", entry_path)
+    assert_safe_fruitsys_path("GET", keszlet_path)
+
     report = DiscoveryReport(base_url=client.base_url)
 
     index_html = client.get_html(entry_path)
@@ -229,6 +234,8 @@ def discover_endpoints(
     for href, label in parser.links:
         page_path = _normalize_raktar_path(href, entry_path)
         if not page_path or page_path in visited_paths:
+            continue
+        if not is_safe_fruitsys_path("GET", page_path):
             continue
         category = _match_category(label, page_path)
         if category is None:

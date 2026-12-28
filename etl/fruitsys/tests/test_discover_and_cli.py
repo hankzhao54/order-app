@@ -7,11 +7,13 @@ from datetime import date
 from pathlib import Path
 
 import httpx
+import pytest
 
 from fruitsys_etl.cli import build_parser
 from fruitsys_etl.client import FruitSysClient
 from fruitsys_etl.config import Settings
 from fruitsys_etl.discover_endpoints import discover_endpoints
+from fruitsys_etl.exceptions import ForbiddenEndpointError
 from fruitsys_etl.sync import FruitSysSyncRunner, SyncOptions
 from tests.fixtures import (
     AUTHENTICATED_INDEX_HTML,
@@ -141,6 +143,20 @@ def test_cli_argument_parsing_and_dry_run_mode() -> None:
     assert disc_args.command == "discover"
     assert disc_args.format == "json"
 
+    refresh_args = parser.parse_args(
+        [
+            "sync",
+            "--refresh-snapshot-date",
+            "2026-12-08",
+            "--refresh-snapshot-date",
+            "2026-12-09,2026-12-10",
+            "--only",
+            "snapshots",
+        ]
+    )
+    assert refresh_args.refresh_snapshot_date == ["2026-12-08", "2026-12-09,2026-12-10"]
+    assert refresh_args.only == "snapshots"
+
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/raktar/index.php":
             return httpx.Response(200, text=AUTHENTICATED_INDEX_HTML)
@@ -176,3 +192,56 @@ def test_cli_argument_parsing_and_dry_run_mode() -> None:
     assert summary.run_id is None
     assert summary.rows_fetched == 5
     assert summary.rows_upserted == 0
+
+
+def test_discover_endpoints_skips_blacklisted_menu_links_and_blocks_explicit_fogyas() -> None:
+    """discover_endpoints must NEVER crawl blacklisted links (fogyas3.php, bevetelezes.php, etc.)
+    and must raise ForbiddenEndpointError if explicitly pointed at a blacklisted path.
+    """
+    visited: list[str] = []
+    index_with_dangerous_links = """<html><body><nav>
+      <a href="/raktar/fogyas3.php">Alapanyag mozgas fogyas</a>
+      <a href="/raktar/bevetelezes.php">Bevetelezes</a>
+      <a href="/raktar/zaras_ment.php">Napi zarasok mentes</a>
+      <a href="/raktar/amozgas.php">Alapanyag mozgas</a>
+    </nav></body></html>"""
+    amozgas_with_dangerous_script = """<html><body><script>
+      dataSource: { transport: { read: { url: "/raktar/fogyas3.php" } } }
+      $.ajax({ url: "/raktar/amozgas_master.php" });
+    </script></body></html>"""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        visited.append(request.url.path)
+        if request.url.path == "/raktar/index.php" and request.method == "POST":
+            return httpx.Response(200, text=AUTHENTICATED_INDEX_HTML)
+        if request.url.path == "/raktar/index.php":
+            return httpx.Response(200, text=index_with_dangerous_links)
+        if request.url.path == "/raktar/amozgas.php":
+            return httpx.Response(200, text=amozgas_with_dangerous_script)
+        if request.url.path == "/raktar/keszlet.php":
+            return httpx.Response(200, text=KESZLET_HTML_SAMPLE)
+        return httpx.Response(404)
+
+    client = FruitSysClient(
+        base_url="https://cloud.fruitsys.hu",
+        username="ro",
+        password="pw",
+        rate_limit_min_ms=0,
+        rate_limit_max_ms=0,
+        transport=httpx.MockTransport(handler),
+        sleep_fn=lambda _: None,
+    )
+    with client:
+        report = discover_endpoints(client)
+        assert "/raktar/fogyas3.php" not in visited
+        assert "/raktar/bevetelezes.php" not in visited
+        assert "/raktar/zaras_ment.php" not in visited
+        assert "/raktar/amozgas.php" in visited
+        assert report.suggested_overrides == {
+            "stock_movements_usage": {"path": "/raktar/amozgas_master.php"}
+        }
+        # Explicit blacklisted path must raise ForbiddenEndpointError immediately
+        with pytest.raises(ForbiddenEndpointError):
+            discover_endpoints(client, entry_path="/raktar/fogyas3.php")
+        with pytest.raises(ForbiddenEndpointError):
+            discover_endpoints(client, keszlet_path="/raktar/fogyas.php")

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
-__all__ = ["__version__"]
+from fruitsys_etl.exceptions import ForbiddenEndpointError
+
+__all__ = ["__version__", "ForbiddenEndpointError"]
 
 __version__ = "0.2.0"
