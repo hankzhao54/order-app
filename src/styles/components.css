@@ -48,7 +48,13 @@
 .card-title { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 .page-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
 .page-sub { margin: 2px 0 0; color: var(--text-2); font-size: 14px; }
-.page-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* min-width:0 lets this shrink as a flex item of .page-header so a wide actions row (e.g. the 4
+   analytics tabs) scrolls inside its own .seg instead of widening the whole page past the viewport. */
+.page-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.page-actions > * { min-width: 0; }
+/* On phones the header stacks; give the actions row the full line so the tab bar's internal
+   horizontal scroll is bounded by the viewport and the fixed bottom nav is never pushed off-screen. */
+@media (max-width: 959px) { .page-actions { width: 100%; } }
 .toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .group-head { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; padding: 0 0 8px; text-align: left; }
@@ -73,6 +79,8 @@
   padding: 10px 12px; border-radius: var(--radius-sm); font-size: 14px; margin-bottom: 10px;
 }
 .note > span { flex: 1; min-width: 0; }
+/* the leading status dot is a fixed 8px circle; without this the rule above stretches it into a pill */
+.note > .dot { flex: none; }
 .note > svg { flex: none; }
 .note.row { justify-content: space-between; }
 .note-info { background: var(--info-soft); color: var(--info); }
