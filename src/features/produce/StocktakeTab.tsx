@@ -12,6 +12,17 @@ import { Button, Empty, Skeleton } from '@/ui/primitives'
 const QK_OPEN = ['kitchen', 'stocktake', 'open']
 const QK_LINES = ['kitchen', 'stocktake', 'lines']
 
+/** Adaptive +/- step: ±1 is useless for large (gram-scale) book quantities,
+ *  so scale the step to the magnitude of the expected stock. Mirrors the
+ *  manager stocktake's quick-step idea; exact values are still typed directly. */
+function stepFor(expected: number): number {
+  const e = Math.abs(Number(expected)) || 0
+  if (e >= 50000) return 1000
+  if (e >= 5000) return 100
+  if (e >= 500) return 10
+  return 1
+}
+
 export function StocktakeTab({ centralId }: { centralId: string | null }) {
   const { t } = useI18n()
   const fb = useFeedback()
@@ -79,11 +90,13 @@ export function StocktakeTab({ centralId }: { centralId: string | null }) {
               <div className="prod-card-meta">{t('prod.book')} {num(r.expected_qty)}{r.stock_unit ? ' ' + r.stock_unit : ''}</div>
             </div>
             <div className="qty-box">
-              <button type="button" className="qty-btn" aria-label="-" onClick={() => step(r.catalog_item_id, r.expected_qty, r.counted_qty, -1)}>−</button>
-              <input className="qty-input" inputMode="decimal" value={val}
-                onChange={e => setDraft(d => ({ ...d, [r.catalog_item_id]: e.target.value }))}
-                onBlur={e => save(r.catalog_item_id, e.target.value)} />
-              <button type="button" className="qty-btn" aria-label="+" onClick={() => step(r.catalog_item_id, r.expected_qty, r.counted_qty, 1)}>+</button>
+              {(() => { const d = stepFor(r.expected_qty); return (<>
+                <button type="button" className="qty-btn" aria-label={`-${d}`} onClick={() => step(r.catalog_item_id, r.expected_qty, r.counted_qty, -d)}>−{d}</button>
+                <input className="qty-input" inputMode="decimal" value={val}
+                  onChange={e => setDraft(dd => ({ ...dd, [r.catalog_item_id]: e.target.value }))}
+                  onBlur={e => save(r.catalog_item_id, e.target.value)} />
+                <button type="button" className="qty-btn" aria-label={`+${d}`} onClick={() => step(r.catalog_item_id, r.expected_qty, r.counted_qty, d)}>+{d}</button>
+              </>) })()}
             </div>
           </div>
         )

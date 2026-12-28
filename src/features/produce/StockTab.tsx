@@ -8,7 +8,8 @@ import { useLiveQueries } from '@/lib/query'
 import { useAction } from '@/lib/useAction'
 import { qtyUnit, fmtDateTime, fmtShortDate } from '@/lib/format'
 import { useFeedback } from '@/ui/feedback'
-import { Button, Empty, Field, Input, Select, Skeleton } from '@/ui/primitives'
+import { Button, Empty, Field, Input, Skeleton } from '@/ui/primitives'
+import { SearchSelect } from '@/ui/SearchSelect'
 import { Sheet } from '@/ui/Sheet'
 
 const QK_STOCK = ['kitchen', 'stock']
@@ -75,10 +76,10 @@ export function StockTab({ centralId, locationName }: { centralId: string | null
         <Field label={t('prod.supplier')}><Input value={recv?.supplier ?? ''} onChange={e => setRecv(s => s && { ...s, supplier: e.target.value })} /></Field>
         {recv?.lines.map((l, i) => (
           <div key={l.key} className="recv-line">
-            <Select value={l.item} onChange={e => setRecv(s => s && { ...s, lines: s.lines.map(x => x.key === l.key ? { ...x, item: e.target.value } : x) })}>
-              <option value="">—</option>
-              {products.map(p => <option key={p.id} value={p.id}>{p.name_en}</option>)}
-            </Select>
+            <SearchSelect value={l.item} ariaLabel={t('prod.product')}
+              placeholder={t('prod.pickProductPh')} searchPlaceholder={t('prod.searchProduct')} emptyText={t('prod.noMatch')}
+              options={products.map(p => ({ value: p.id, label: p.name_en, alt: p.name_hu }))}
+              onChange={v => setRecv(s => s && { ...s, lines: s.lines.map(x => x.key === l.key ? { ...x, item: v } : x) })} />
             <div className="qty-edit">
               <Input inputMode="decimal" placeholder={t('prod.qty')} value={l.qty}
                 onChange={e => setRecv(s => s && { ...s, lines: s.lines.map(x => x.key === l.key ? { ...x, qty: e.target.value } : x) })} />

@@ -6,9 +6,10 @@ import { printLabels } from '@/lib/labelPrint'
 import { useI18n } from '@/lib/i18n'
 import { useLiveQueries } from '@/lib/query'
 import { useAction } from '@/lib/useAction'
-import { qtyUnit, fmtDateTime } from '@/lib/format'
+import { qtyUnit, fmtDateTime, num } from '@/lib/format'
 import { useFeedback } from '@/ui/feedback'
-import { Badge, Button, Card, Empty, Field, Input, Select, Skeleton } from '@/ui/primitives'
+import { Badge, Button, Card, Empty, Field, Input, Skeleton } from '@/ui/primitives'
+import { SearchSelect } from '@/ui/SearchSelect'
 import { Sheet } from '@/ui/Sheet'
 import type { KitchenTicket, QueueRow } from '@/lib/produce'
 
@@ -68,6 +69,15 @@ export function ProduceTab({ locationName }: { locationName: string }) {
   async function produceGroup(g: Group) {
     const total = Number((qty[g.key] ?? String(g.total)).replace(',', '.'))
     if (!(total > 0)) { fb.toast(t('prod.qtyPositive'), 'bad'); return }
+    // Under-production guard: completing with less than planned closes the queue line short.
+    if (total < g.total) {
+      const ok = await fb.confirm({
+        title: t('prod.underTitle'),
+        body: t('prod.underBody', { made: num(total), planned: num(g.total), unit: g.unit }),
+        confirm: t('prod.underConfirm'),
+      })
+      if (!ok) return
+    }
     const ids = g.lines.map(l => l.order_item_id)
     const token = prod.plannedToken(ids)
     const tk = await run(() => prod.produceTicket(token, g.catalogItemId, total, splitQty(total, g.lines)),
@@ -125,7 +135,7 @@ export function ProduceTab({ locationName }: { locationName: string }) {
               <Input inputMode="decimal" aria-label={t('prod.qty')} value={qty[g.key] ?? String(g.total)} onChange={e => setQty(q => ({ ...q, [g.key]: e.target.value }))} />
               <span className="qty-unit">{g.unit}</span>
             </div>
-            <Button variant="ok" size="lg" block loading={isBusy(g.key)} icon={<Check size={18} />} onClick={() => produceGroup(g)}>
+            <Button variant="ok" className="btn-go" size="lg" block loading={isBusy(g.key)} icon={<Check size={18} />} onClick={() => produceGroup(g)}>
               {t('prod.makeAndPrint')}
             </Button>
           </div>
@@ -161,12 +171,12 @@ export function ProduceTab({ locationName }: { locationName: string }) {
       {/* ad-hoc production */}
       <Sheet open={!!adhoc} onClose={() => setAdhoc(null)} size="sm" title={t('prod.adhocTitle')}
         footer={<><Button variant="ghost" onClick={() => setAdhoc(null)}>{t('common.cancel')}</Button>
-          <Button variant="ok" loading={isBusy('adhoc')} onClick={produceAdhoc}>{t('prod.makeAndPrint')}</Button></>}>
-        <Field label={t('prod.product')}>
-          <Select value={adhoc?.item ?? ''} onChange={e => setAdhoc(a => a && { ...a, item: e.target.value })}>
-            <option value="">—</option>
-            {products.map(p => <option key={p.id} value={p.id}>{p.name_en}</option>)}
-          </Select>
+          <Button variant="ok" className="btn-go" loading={isBusy('adhoc')} onClick={produceAdhoc}>{t('prod.makeAndPrint')}</Button></>}>
+        <Field label={t('prod.product')} group>
+          <SearchSelect value={adhoc?.item ?? ''} ariaLabel={t('prod.product')}
+            placeholder={t('prod.pickProductPh')} searchPlaceholder={t('prod.searchProduct')} emptyText={t('prod.noMatch')}
+            options={products.map(p => ({ value: p.id, label: p.name_en, alt: p.name_hu }))}
+            onChange={v => setAdhoc(a => a && { ...a, item: v })} />
         </Field>
         <Field label={t('prod.qty')}><Input inputMode="decimal" value={adhoc?.qty ?? ''} onChange={e => setAdhoc(a => a && { ...a, qty: e.target.value })} /></Field>
       </Sheet>
