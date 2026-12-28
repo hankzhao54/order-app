@@ -69,8 +69,16 @@ export function ProduceTab({ locationName }: { locationName: string }) {
   async function produceGroup(g: Group) {
     const total = Number((qty[g.key] ?? String(g.total)).replace(',', '.'))
     if (!(total > 0)) { fb.toast(t('prod.qtyPositive'), 'bad'); return }
-    // Under-production guard: completing with less than planned closes the queue line short.
-    if (total < g.total) {
+    // Over-production: the surplus is booked into central stock as an extra batch on this ticket.
+    if (total > g.total) {
+      const ok = await fb.confirm({
+        title: t('prod.overTitle'),
+        body: t('prod.overBody', { planned: num(g.total), made: num(total), surplus: num(total - g.total), unit: g.unit }),
+        confirm: t('prod.overConfirm'),
+      })
+      if (!ok) return
+    } else if (total < g.total) {
+      // Under-production: completing with less than planned closes the queue line short.
       const ok = await fb.confirm({
         title: t('prod.underTitle'),
         body: t('prod.underBody', { made: num(total), planned: num(g.total), unit: g.unit }),
