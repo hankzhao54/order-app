@@ -28,6 +28,7 @@ export const en = {
   'nav.labels': 'Labels',
   'nav.history': 'History',
   'nav.reports': 'Reports',
+  'nav.analytics': 'Analytics',
   'nav.catalog': 'Catalog',
   'nav.suppliers': 'Suppliers',
   'nav.locations': 'Locations',

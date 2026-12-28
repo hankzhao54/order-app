@@ -420,3 +420,18 @@
 .st-bar .stats { margin-bottom: 0; }
 .st-bar .progress { height: 6px; border-radius: 999px; background: var(--surface-3, #eee); overflow: hidden; }
 .st-bar .progress span { display: block; height: 100%; background: var(--ok, #2e9d5b); transition: width .3s; }
+
+/* ---- analytics dashboards ------------------------------------------------ */
+.row.between { justify-content: space-between; width: 100%; }
+.text-accent { color: var(--accent); }
+.an-grid { display: grid; grid-template-columns: 1fr; gap: 14px; }
+@media (min-width: 900px) { .an-grid.cols2 { grid-template-columns: 1fr 1fr; } }
+.an-chart { padding: 6px 2px 2px; }
+.an-cols { display: flex; align-items: flex-end; gap: 3px; width: 100%; }
+.an-col { flex: 1 1 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; min-width: 0; }
+.an-col-bar { width: 72%; min-height: 2px; background: var(--accent); border-radius: 4px 4px 0 0; transition: height .3s var(--ease); }
+.an-col-lbl { font-size: 10px; color: var(--text-2); margin-top: 3px; }
+.an-light { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+.an-light.green { background: var(--ok); } .an-light.amber { background: var(--warn); } .an-light.red { background: var(--bad); } .an-light.na { background: var(--border-strong); }
+.an-badge-ext { font-size: 11px; color: var(--warn); background: color-mix(in srgb, var(--warn) 15%, transparent); padding: 2px 7px; border-radius: 999px; white-space: nowrap; }
+.sev-P0 { color: var(--bad); font-weight: 700; } .sev-P1 { color: var(--warn); font-weight: 600; } .sev-P2 { color: var(--text-2); }
