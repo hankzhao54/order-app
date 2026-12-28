@@ -50,6 +50,17 @@ export const en = {
   'role.kitchen_manager': 'Kitchen manager',
   'role.driver': 'Driver',
   'role.admin': 'Admin',
+  'role.finance_audit': 'Finance & Audit',
+  // workspace nav groups + owner module controls
+  'navgroup.business': 'Business',
+  'navgroup.ops': 'Operations',
+  'navgroup.system': 'System',
+  'nav.focus': 'Focus mode',
+  'nav.focusHint': 'Show only the business-decision modules',
+  'nav.showAll': 'Show all',
+  'nav.customize': 'Customize',
+  'nav.customizeTitle': 'Show / hide modules',
+  'nav.customizeHint': 'Hiding only tidies this menu — every page stays reachable by its link, and access is still enforced on the server.',
 
   // order types & statuses
   'type.weekly': 'Weekly',

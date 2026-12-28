@@ -80,10 +80,14 @@ function Overview({ L, scope }: Props) {
   const q = useQuery({ queryKey: ['an', 'ov', from, to, net], queryFn: () => an.getOverview({ from, to, net }), enabled: !!from })
   const extPos = new Set(scope.warehouses.filter(w => w.is_external_pos).map(w => w.warehouse_name))
 
+  // Single-store roles (e.g. store_manager) are pinned to their own store: no group/other-store
+  // switch is offered, and the server only ever returns their one store anyway.
+  const multiStore = scope.is_admin || scope.restaurants.length > 1
+
   if (q.isPending) return <Skeleton rows={6} />
   const o = q.data!
   const k = o.kpis
-  const single = storeId !== 'group' ? o.stores.find(s => s.restaurant_id === storeId) : null
+  const single = multiStore && storeId !== 'group' ? o.stores.find(s => s.restaurant_id === storeId) : null
   const light = k.food_cost_light
   const scopeNote = single
     ? L('storeNote').replace('{s}', single.store)
@@ -95,9 +99,9 @@ function Overview({ L, scope }: Props) {
     <>
       <RangeBar L={L} range={range} setRange={setRange} net={net} setNet={setNet} />
       <div className="toolbar" style={{ marginBottom: 12 }}>
-        <Segmented size="sm" value={storeId === 'group' ? 'group' : 'store'} onChange={v => setStoreId(v === 'group' ? 'group' : (o.stores[0]?.restaurant_id ?? 'group'))}
-          options={[{ value: 'group', label: L('group') }, { value: 'store', label: L('byStore') }]} />
-        {storeId !== 'group' && (
+        {multiStore && <Segmented size="sm" value={storeId === 'group' ? 'group' : 'store'} onChange={v => setStoreId(v === 'group' ? 'group' : (o.stores[0]?.restaurant_id ?? 'group'))}
+          options={[{ value: 'group', label: L('group') }, { value: 'store', label: L('byStore') }]} />}
+        {multiStore && storeId !== 'group' && (
           <Select value={String(storeId)} onChange={e => setStoreId(Number(e.target.value))}>
             {o.stores.map(s => <option key={s.restaurant_id} value={s.restaurant_id}>{s.store}</option>)}
           </Select>

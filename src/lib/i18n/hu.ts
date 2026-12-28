@@ -49,6 +49,17 @@ export const hu: Record<MessageKey, string> = {
   'role.kitchen_manager': 'Konyhavezető',
   'role.driver': 'Sofőr',
   'role.admin': 'Admin',
+  'role.finance_audit': 'Pénzügy / Audit',
+  // workspace nav groups + owner module controls
+  'navgroup.business': 'Üzleti',
+  'navgroup.ops': 'Üzemelés',
+  'navgroup.system': 'Rendszer',
+  'nav.focus': 'Fókusz mód',
+  'nav.focusHint': 'Csak az üzleti döntési modulok megjelenítése',
+  'nav.showAll': 'Összes',
+  'nav.customize': 'Testreszabás',
+  'nav.customizeTitle': 'Modulok megjelenítése / elrejtése',
+  'nav.customizeHint': 'Az elrejtés csak ezt a menüt rendezi — minden oldal elérhető marad a linkjén, és a jogosultságot továbbra is a szerver érvényesíti.',
 
   'type.weekly': 'Heti',
   'type.urgent': 'Sürgős',

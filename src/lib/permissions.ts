@@ -11,15 +11,19 @@ export type Capability =
 const CAPS: Record<Role, Capability[]> = {
   // stores no longer confirm deliveries in the app — the signed delivery note is the record (010)
   restaurant_orderer: ['order', 'buy.request', 'history', 'recipes'],
-  store_manager: ['order', 'buy.request', 'history', 'inventory', 'receiving', 'catalog', 'recipes', 'analytics'],
+  // store_manager: own store only. Catalog is hidden (global config), analytics is a single-store brief.
+  store_manager: ['order', 'buy.request', 'history', 'inventory', 'receiving', 'recipes', 'analytics'],
   bar_staff: ['inventory', 'receiving', 'recipes'],
   chef: ['recipes', 'recipes.edit'],
   kitchen_staff: ['recipes'],
   driver: ['buy.work', 'dispatch', 'history', 'history.all'],
+  // finance_audit: group-wide READ ONLY. Only the four business/audit dashboards (/analytics).
+  finance_audit: ['analytics'],
+  // kitchen_manager: central-kitchen operations. No store revenue/margin dashboards (analytics removed).
   kitchen_manager: [
     'order', 'order.anyLocation', 'buy.request', 'buy.work', 'kitchen', 'labels', 'dispatch', 'dispatch.bulk',
     'inventory', 'inventory.anyLocation', 'inventory.overview', 'receiving', 'reports', 'history', 'history.all',
-    'recipes', 'recipes.edit', 'recipes.manage', 'analytics',
+    'recipes', 'recipes.edit', 'recipes.manage',
   ],
   admin: [
     'order', 'order.anyLocation', 'buy.request', 'buy.work', 'kitchen', 'labels', 'dispatch', 'dispatch.bulk',
@@ -36,29 +40,40 @@ export const isStaffRole = (role: Role | null | undefined) => role === 'kitchen_
 export const isStoreRole = (role: Role | null | undefined) =>
   role === 'restaurant_orderer' || role === 'store_manager' || role === 'bar_staff'
 
-export interface NavItem { to: string; key: string; cap: Capability; icon: string; primary?: boolean }
+// Three workspace sections. Order here is the order groups render in the sidebar.
+export type NavGroup = 'business' | 'ops' | 'system'
+export const NAV_GROUPS: { group: NavGroup; key: string }[] = [
+  { group: 'business', key: 'navgroup.business' },
+  { group: 'ops', key: 'navgroup.ops' },
+  { group: 'system', key: 'navgroup.system' },
+]
+
+export interface NavItem { to: string; key: string; cap: Capability; icon: string; primary?: boolean; group: NavGroup }
 
 // Order matters: the first `primary` items a role can see fill the phone's bottom bar.
 export const NAV: NavItem[] = [
-  { to: '/admin', key: 'nav.dashboard', cap: 'admin', icon: 'dashboard', primary: true },
-  { to: '/order', key: 'nav.order', cap: 'order', icon: 'order', primary: true },
-  { to: '/kitchen', key: 'nav.kitchen', cap: 'kitchen', icon: 'kitchen', primary: true },
-  { to: '/dispatch', key: 'nav.dispatch', cap: 'dispatch', icon: 'dispatch', primary: true },
-  { to: '/buy', key: 'nav.buy', cap: 'buy.request', icon: 'buy', primary: true },
-  { to: '/buy', key: 'nav.buy', cap: 'buy.work', icon: 'buy', primary: true },
-  { to: '/inventory', key: 'nav.inventory', cap: 'inventory', icon: 'inventory', primary: true },
-  { to: '/receiving', key: 'nav.receiving', cap: 'receiving', icon: 'receiving', primary: true },
-  { to: '/recipes', key: 'nav.recipes', cap: 'recipes', icon: 'recipes', primary: true },
-  { to: '/labels', key: 'nav.labels', cap: 'labels', icon: 'labels' },
-  { to: '/history', key: 'nav.history', cap: 'history', icon: 'history' },
-  { to: '/reports', key: 'nav.reports', cap: 'reports', icon: 'reports' },
-  { to: '/analytics', key: 'nav.analytics', cap: 'analytics', icon: 'analytics' },
-  { to: '/admin/catalog', key: 'nav.catalog', cap: 'catalog', icon: 'catalog' },
-  { to: '/admin/suppliers', key: 'nav.suppliers', cap: 'admin', icon: 'suppliers' },
-  { to: '/admin/locations', key: 'nav.locations', cap: 'admin', icon: 'locations' },
-  { to: '/admin/users', key: 'nav.users', cap: 'admin', icon: 'users' },
-  { to: '/admin/audit', key: 'nav.audit', cap: 'admin', icon: 'audit' },
-  { to: '/admin/settings', key: 'nav.settings', cap: 'admin', icon: 'settings' },
+  // 经营决策 / Business decisions
+  { to: '/analytics', key: 'nav.analytics', cap: 'analytics', icon: 'analytics', primary: true, group: 'business' },
+  { to: '/reports', key: 'nav.reports', cap: 'reports', icon: 'reports', group: 'business' },
+  // 运营现场 / Operations floor
+  { to: '/admin', key: 'nav.dashboard', cap: 'admin', icon: 'dashboard', primary: true, group: 'ops' },
+  { to: '/order', key: 'nav.order', cap: 'order', icon: 'order', primary: true, group: 'ops' },
+  { to: '/kitchen', key: 'nav.kitchen', cap: 'kitchen', icon: 'kitchen', primary: true, group: 'ops' },
+  { to: '/dispatch', key: 'nav.dispatch', cap: 'dispatch', icon: 'dispatch', primary: true, group: 'ops' },
+  { to: '/buy', key: 'nav.buy', cap: 'buy.request', icon: 'buy', primary: true, group: 'ops' },
+  { to: '/buy', key: 'nav.buy', cap: 'buy.work', icon: 'buy', primary: true, group: 'ops' },
+  { to: '/inventory', key: 'nav.inventory', cap: 'inventory', icon: 'inventory', primary: true, group: 'ops' },
+  { to: '/receiving', key: 'nav.receiving', cap: 'receiving', icon: 'receiving', primary: true, group: 'ops' },
+  { to: '/recipes', key: 'nav.recipes', cap: 'recipes', icon: 'recipes', primary: true, group: 'ops' },
+  { to: '/labels', key: 'nav.labels', cap: 'labels', icon: 'labels', group: 'ops' },
+  { to: '/history', key: 'nav.history', cap: 'history', icon: 'history', group: 'ops' },
+  // 系统管理 / System administration
+  { to: '/admin/catalog', key: 'nav.catalog', cap: 'catalog', icon: 'catalog', group: 'system' },
+  { to: '/admin/suppliers', key: 'nav.suppliers', cap: 'admin', icon: 'suppliers', group: 'system' },
+  { to: '/admin/locations', key: 'nav.locations', cap: 'admin', icon: 'locations', group: 'system' },
+  { to: '/admin/users', key: 'nav.users', cap: 'admin', icon: 'users', group: 'system' },
+  { to: '/admin/audit', key: 'nav.audit', cap: 'admin', icon: 'audit', group: 'system' },
+  { to: '/admin/settings', key: 'nav.settings', cap: 'admin', icon: 'settings', group: 'system' },
 ]
 
 export function navFor(role: Role | null | undefined): NavItem[] {
@@ -70,9 +85,18 @@ export function navFor(role: Role | null | undefined): NavItem[] {
   })
 }
 
+/** Nav items for a role, split into the three workspace groups (empty groups dropped). */
+export function navGroupsFor(role: Role | null | undefined): { group: NavGroup; key: string; items: NavItem[] }[] {
+  const items = navFor(role)
+  return NAV_GROUPS
+    .map(g => ({ ...g, items: items.filter(i => i.group === g.group) }))
+    .filter(g => g.items.length > 0)
+}
+
 export function homeFor(role: Role | null | undefined): string {
   switch (role) {
     case 'admin': return '/analytics'   // owner lands on the company-wide Business Overview
+    case 'finance_audit': return '/analytics'   // finance / audit: read-only business + audit dashboards
     case 'kitchen_manager': return '/kitchen'
     case 'driver': return '/dispatch'
     case 'bar_staff': return '/inventory'
@@ -84,5 +108,5 @@ export function homeFor(role: Role | null | undefined): string {
   }
 }
 
-export const ROLES: Role[] = ['restaurant_orderer', 'store_manager', 'bar_staff', 'kitchen_manager', 'chef', 'kitchen_staff', 'driver', 'admin']
+export const ROLES: Role[] = ['restaurant_orderer', 'store_manager', 'bar_staff', 'kitchen_manager', 'chef', 'kitchen_staff', 'driver', 'finance_audit', 'admin']
 export const STORE_BOUND_ROLES: Role[] = ['restaurant_orderer', 'store_manager', 'bar_staff']
