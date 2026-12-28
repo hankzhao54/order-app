@@ -68,6 +68,8 @@ class InMemoryStore:
 
         # Keyed by real 012 PK (snapshot_date, warehouse_id, pk_ingredient_name)
         self.daily_stock_snapshots: dict[tuple[date, int, str], DailyStockSnapshotRecord] = {}
+        self.stock_levels: dict[tuple[date, int, str], DailyStockSnapshotRecord] = {}
+        self.stock_levels_dates_updated: list[date] = []
 
         self.stock_docs: dict[int, StockDocHeaderRecord] = {}
         self.stock_doc_lines: dict[int, dict[int, StockDocLineRecord]] = {}
@@ -452,11 +454,27 @@ class InMemoryStore:
             skipped=skipped,
         )
 
+    def get_existing_snapshot_dates(
+        self,
+        *,
+        start_date: date,
+        end_date: date,
+    ) -> set[date]:
+        return {
+            d
+            for (d, _, _) in self.daily_stock_snapshots
+            if start_date <= d <= end_date
+        }
+
     def upsert_daily_stock_snapshots(
-        self, records: list[DailyStockSnapshotRecord]
+        self,
+        records: list[DailyStockSnapshotRecord],
+        *,
+        update_stock_levels: bool = True,
     ) -> UpsertStats:
         deduped = deduplicate_stock_snapshots(records)
         upserted = skipped = 0
+        updated_dates: set[date] = set()
         for rec in deduped:
             key = (rec.snapshot_date, rec.fs_warehouse_id, rec.pk_ingredient_name)
             prev = self.daily_stock_snapshots.get(key)
@@ -465,6 +483,12 @@ class InMemoryStore:
             else:
                 self.daily_stock_snapshots[key] = rec
                 upserted += 1
+            if update_stock_levels:
+                self.stock_levels[key] = rec
+                updated_dates.add(rec.snapshot_date)
+        if update_stock_levels and updated_dates:
+            for d in sorted(updated_dates):
+                self.stock_levels_dates_updated.append(d)
         return UpsertStats(upserted=upserted, skipped=skipped)
 
     def get_existing_stock_doc_headers(
@@ -484,6 +508,7 @@ class InMemoryStore:
                 doc_type=header.doc_type,
                 invoice_no=header.invoice_no,
                 note=header.note,
+                has_lines=bool(self.stock_doc_lines.get(doc_id)),
             )
         return result
 

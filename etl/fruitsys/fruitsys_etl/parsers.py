@@ -1015,30 +1015,47 @@ def parse_stock_doc_line(
     line_no = parse_int(_pick(raw, "line_no", "sorszam", "tetelszam")) or default_line_no
     doc_date = parse_date(_pick(raw, "doc_date", "datum")) or default_doc_date
     fs_warehouse_id = parse_int(
-        _pick(raw, "warehouse_id", "fs_warehouse_id", "raktarid", "raktar_id")
+        _pick(raw, "raktarid", "raktar_id", "warehouse_id", "fs_warehouse_id")
     )
     if fs_warehouse_id is None:
         fs_warehouse_id = default_warehouse_id
-    warehouse_name = _text(_pick(raw, "warehouse_name", "raktarnev"))
+    warehouse_name = _text(_pick(raw, "raktarnev", "warehouse_name"))
 
     ingredient_name = str(
-        _pick(raw, "ingredient_name", "alapanyagnev", "megnevezes", "nev", default="")
+        _pick(raw, "alapanyag_neve", "alapanyagnev", "ingredient_name", "megnevezes", "nev", default="")
     ).strip()
     if not ingredient_name:
         raise ParseError(f"Missing ingredient_name on stock doc {fs_doc_id} line {line_no}")
 
-    unit_code = _text(_pick(raw, "unit_name", "unit_code", "me", "mertekegyseg", "kiszereles", "kiszerelesnev"))
-    qty = parse_hu_decimal(_pick(raw, "qty", "mennyiseg"))
+    unit_code = _text(
+        _pick(
+            raw,
+            "alapanyag_kiszereles_nev",
+            "kiszerelesnev",
+            "kiszereles",
+            "unit_name",
+            "unit_code",
+            "me",
+            "mertekegyseg",
+        )
+    )
+    qty = parse_hu_decimal(_pick(raw, "mennyiseg", "qty"))
     if qty is None:
         raise ParseError(f"Missing qty on stock doc {fs_doc_id} line {line_no}")
 
     unit_price_net = parse_hu_decimal(
-        _pick(raw, "unit_price_net", "netto_egysegar", "egysegar", "ar")
+        _pick(raw, "tetelar", "unit_price_net", "netto_egysegar", "egysegar", "nettoar", "ar")
     )
-    unit_price_gross = parse_hu_decimal(_pick(raw, "unit_price_gross", "brutto_egysegar"))
-    line_net = parse_hu_decimal(_pick(raw, "value_net", "line_net", "netto", "netto_ertek", "osszeg"))
-    line_gross = parse_hu_decimal(_pick(raw, "value_gross", "line_gross", "brutto", "brutto_ertek"))
-    vat_rate = parse_hu_decimal(_pick(raw, "vat_rate", "afa", "afakulcs"))
+    unit_price_gross = parse_hu_decimal(
+        _pick(raw, "btetelar", "unit_price_gross", "brutto_egysegar", "bruttoar")
+    )
+    line_net = parse_hu_decimal(
+        _pick(raw, "nertek", "value_net", "line_net", "osszeg", "netto", "netto_ertek")
+    )
+    line_gross = parse_hu_decimal(
+        _pick(raw, "bertek", "value_gross", "line_gross", "osszegbrutto", "brutto", "brutto_ertek")
+    )
+    vat_rate = parse_hu_decimal(_pick(raw, "afa_ertek", "vat_rate", "afa", "afakulcs"))
 
     canonical_fields = {
         "fs_doc_id": fs_doc_id,

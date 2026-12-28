@@ -140,6 +140,7 @@ def detect_changed_stock_docs(
         )
         is_modified = (
             hash_differs
+            or not existing.has_lines
             or existing.closed != header.closed
             or existing.doc_date != header.doc_date
             or existing.net_total != header.net_total
@@ -702,46 +703,101 @@ class FruitSysSyncRunner:
                         )
 
         # 3c. Daily stock snapshots via live-verified POST /raktar/keszlet.php per warehouse
-        # -> fruitsys.daily_stock_snapshots (PK snapshot_date, warehouse_id, ingredient_name) + stock_levels
+        # Supports multi-day historical backfill skipping already-populated dates (always refreshes latest date)
+        # and ONLY updates `fruitsys.stock_levels` for the latest date!
         kz_spec = self.registry.get("keszlet")
         if kz_spec.is_configured and kz_spec.path:
-            scope_key = options.run_date.isoformat()
-            step_id = self._start_step(run_id, f"snapshots:{scope_key}")
-            fetched = upserted = skipped = failed = 0
-            try:
-                date_str = f"{options.run_date.isoformat()} 23:59"
-                kiszt = str(kz_spec.default_params.get("kiszt", "0"))
-                raktarankent = str(kz_spec.default_params.get("raktarankent", "1"))
-                wh_ids = self.settings.snapshot_warehouse_ids
+            target_end = options.backfill_to or options.run_date
+            existing_dates: set[date] = set()
+            if options.backfill_from is not None:
+                existing_dates = (
+                    self.store.get_existing_snapshot_dates(
+                        start_date=options.backfill_from,
+                        end_date=target_end,
+                    )
+                    if self.store is not None
+                    else set()
+                )
+                snapshot_dates: list[date] = []
+                cur_d = options.backfill_from
+                while cur_d <= target_end:
+                    if cur_d not in existing_dates or cur_d == target_end:
+                        snapshot_dates.append(cur_d)
+                    cur_d += timedelta(days=1)
+            else:
+                snapshot_dates = [options.run_date]
 
-                all_raw_rows: list[dict[str, Any]] = []
-                flagged_records: list[DailyStockSnapshotRecord] = []
+            kiszt = str(kz_spec.default_params.get("kiszt", "0"))
+            raktarankent = str(kz_spec.default_params.get("raktarankent", "1"))
+            wh_ids = self.settings.snapshot_warehouse_ids
 
-                if kz_spec.http_method.upper() == "POST" and wh_ids:
-                    for wh_id in wh_ids:
-                        html = self.client.post_form_html(
-                            kz_spec.path,
-                            data={
-                                "storage": str(wh_id),
-                                "date": date_str,
-                                "kiszt": kiszt,
-                                "raktarankent": raktarankent,
-                            },
-                        )
+            for snap_date in snapshot_dates:
+                scope_key = snap_date.isoformat()
+                snap_ts = datetime(
+                    snap_date.year, snap_date.month, snap_date.day, 23, 59, 0, tzinfo=BUDAPEST_TZ
+                )
+                is_latest_date = snap_date == target_end
+                step_id = self._start_step(run_id, f"snapshots:{scope_key}")
+                fetched = upserted = skipped = failed = 0
+                try:
+                    date_str = f"{scope_key} 23:59"
+                    all_raw_rows: list[dict[str, Any]] = []
+                    flagged_records: list[DailyStockSnapshotRecord] = []
+
+                    if kz_spec.http_method.upper() == "POST" and wh_ids:
+                        for wh_id in wh_ids:
+                            html = self.client.post_form_html(
+                                kz_spec.path,
+                                data={
+                                    "storage": str(wh_id),
+                                    "date": date_str,
+                                    "kiszt": kiszt,
+                                    "raktarankent": raktarankent,
+                                },
+                            )
+                            raw_rows = extract_keszlet_griddata(html)
+                            fetched += len(raw_rows)
+                            all_raw_rows.extend(raw_rows)
+                            for idx, row in enumerate(raw_rows):
+                                try:
+                                    rec = parse_daily_stock_snapshot(
+                                        row,
+                                        snapshot_date=snap_date,
+                                        snapshot_at=snap_ts,
+                                        default_warehouse_id=wh_id,
+                                    )
+                                except ParseError as exc:
+                                    failed += 1
+                                    ext_id = str(row.get("alapanyag_id") or row.get("alapanyagid") or f"{wh_id}:{idx}")
+                                    self._record_dead_letter(
+                                        run_id=run_id,
+                                        entity="snapshots",
+                                        source_pk=ext_id,
+                                        message=f"KESZLET_PARSE_ERROR: {exc}",
+                                        payload=row,
+                                    )
+                                    continue
+                                issues = check_daily_stock_snapshot(rec)
+                                self._emit_dq_issues(issues, summary, run_date=snap_date)
+                                dq_flag = format_dq_flag(issues)
+                                if dq_flag:
+                                    rec = replace(rec, dq_flag=dq_flag)
+                                flagged_records.append(rec)
+                    else:
+                        html = self.client.get_html(kz_spec.path)
                         raw_rows = extract_keszlet_griddata(html)
-                        fetched += len(raw_rows)
-                        all_raw_rows.extend(raw_rows)
+                        fetched = len(raw_rows)
+                        all_raw_rows = raw_rows
                         for idx, row in enumerate(raw_rows):
                             try:
                                 rec = parse_daily_stock_snapshot(
                                     row,
-                                    snapshot_date=options.run_date,
-                                    snapshot_at=run_ts,
-                                    default_warehouse_id=wh_id,
+                                    snapshot_date=snap_date,
+                                    snapshot_at=snap_ts,
                                 )
                             except ParseError as exc:
                                 failed += 1
-                                ext_id = str(row.get("alapanyag_id") or row.get("alapanyagid") or f"{wh_id}:{idx}")
+                                ext_id = str(row.get("alapanyag_id") or row.get("alapanyagid") or f"idx:{idx}")
                                 self._record_dead_letter(
                                     run_id=run_id,
                                     entity="snapshots",
@@ -751,89 +807,67 @@ class FruitSysSyncRunner:
                                 )
                                 continue
                             issues = check_daily_stock_snapshot(rec)
-                            self._emit_dq_issues(issues, summary, run_date=options.run_date)
+                            self._emit_dq_issues(issues, summary, run_date=snap_date)
                             dq_flag = format_dq_flag(issues)
                             if dq_flag:
                                 rec = replace(rec, dq_flag=dq_flag)
                             flagged_records.append(rec)
-                else:
-                    html = self.client.get_html(kz_spec.path)
-                    raw_rows = extract_keszlet_griddata(html)
-                    fetched = len(raw_rows)
-                    all_raw_rows = raw_rows
-                    for idx, row in enumerate(raw_rows):
-                        try:
-                            rec = parse_daily_stock_snapshot(
-                                row,
-                                snapshot_date=options.run_date,
-                                snapshot_at=run_ts,
-                            )
-                        except ParseError as exc:
-                            failed += 1
-                            ext_id = str(row.get("alapanyag_id") or row.get("alapanyagid") or f"idx:{idx}")
-                            self._record_dead_letter(
-                                run_id=run_id,
-                                entity="snapshots",
-                                source_pk=ext_id,
-                                message=f"KESZLET_PARSE_ERROR: {exc}",
-                                payload=row,
-                            )
-                            continue
-                        issues = check_daily_stock_snapshot(rec)
-                        self._emit_dq_issues(issues, summary, run_date=options.run_date)
-                        dq_flag = format_dq_flag(issues)
-                        if dq_flag:
-                            rec = replace(rec, dq_flag=dq_flag)
-                        flagged_records.append(rec)
 
-                if not options.dry_run and self.store is not None and run_id is not None:
-                    page_changed = self.store.upsert_raw_page(
-                        source="keszlet",
-                        params={"at": date_str},
-                        rows=all_raw_rows,
-                    )
-                    if page_changed:
-                        stats = self.store.upsert_daily_stock_snapshots(flagged_records)
-                        upserted, skipped = stats.upserted, stats.skipped
-                    else:
-                        skipped = len(flagged_records)
-                    self.store.upsert_watermark(
-                        source=SOURCE_NAME,
-                        entity="stock_levels",
-                        watermark=run_ts,
-                        last_id=len(flagged_records),
-                    )
+                    if not options.dry_run and self.store is not None and run_id is not None:
+                        page_changed = self.store.upsert_raw_page(
+                            source="keszlet",
+                            params={"at": date_str},
+                            rows=all_raw_rows,
+                        )
+                        needs_snapshot_fill = (
+                            options.backfill_from is not None and snap_date not in existing_dates
+                        )
+                        if page_changed or needs_snapshot_fill:
+                            stats = self.store.upsert_daily_stock_snapshots(
+                                flagged_records,
+                                update_stock_levels=is_latest_date,
+                            )
+                            upserted, skipped = stats.upserted, stats.skipped
+                        else:
+                            skipped = len(flagged_records)
+                        if is_latest_date:
+                            self.store.upsert_watermark(
+                                source=SOURCE_NAME,
+                                entity="stock_levels",
+                                watermark=snap_ts,
+                                last_id=len(flagged_records),
+                            )
 
-                summary.rows_fetched += fetched
-                summary.rows_upserted += upserted
-                summary.rows_skipped += skipped
-                summary.rows_failed += failed
-                summary.steps_completed.append(kz_spec.name)
-                self._finish_step(
-                    step_id,
-                    status="succeeded",
-                    rows_read=fetched,
-                    rows_written=upserted,
-                    detail=f"skipped={skipped} failed={failed}",
-                )
-            except AuthRetryExhaustedError:
-                self._finish_step(
-                    step_id, status="failed", rows_read=fetched, rows_written=upserted, detail="AuthRetryExhaustedError"
-                )
-                raise
-            except Exception as exc:
-                failed += 1
-                summary.rows_failed += 1
-                self._finish_step(
-                    step_id, status="failed", rows_read=fetched, rows_written=upserted, detail=str(exc)
-                )
-                self._record_dead_letter(
-                    run_id=run_id,
-                    entity="snapshots",
-                    source_pk=scope_key,
-                    message=f"{type(exc).__name__}: {exc}",
-                    payload=None,
-                )
+                    summary.rows_fetched += fetched
+                    summary.rows_upserted += upserted
+                    summary.rows_skipped += skipped
+                    summary.rows_failed += failed
+                    summary.steps_completed.append(f"{kz_spec.name}:{scope_key}")
+                    self._finish_step(
+                        step_id,
+                        status="succeeded",
+                        rows_read=fetched,
+                        rows_written=upserted,
+                        detail=f"skipped={skipped} failed={failed}",
+                    )
+                except AuthRetryExhaustedError:
+                    self._finish_step(
+                        step_id, status="failed", rows_read=fetched, rows_written=upserted, detail="AuthRetryExhaustedError"
+                    )
+                    raise
+                except Exception as exc:
+                    failed += 1
+                    summary.rows_failed += 1
+                    self._finish_step(
+                        step_id, status="failed", rows_read=fetched, rows_written=upserted, detail=str(exc)
+                    )
+                    self._record_dead_letter(
+                        run_id=run_id,
+                        entity="snapshots",
+                        source_pk=scope_key,
+                        message=f"{type(exc).__name__}: {exc}",
+                        payload=None,
+                    )
 
     # ------------------------------------------------------------------
     # 4. Stock Docs with 1-based pagination & 110-day backdating delta detection
@@ -1001,12 +1035,21 @@ class FruitSysSyncRunner:
                         upserted += 1
                     else:
                         skipped += 1
-                    line_stats = self.store.replace_stock_doc_lines(
-                        fs_doc_id=header.fs_doc_id,
-                        lines=parsed_lines,
-                    )
-                    upserted += line_stats.upserted
-                    skipped += line_stats.skipped
+                    # Line-wipe safety: NEVER delete previously valid stock_doc_lines
+                    # when raw_lines were returned but 0 parsed cleanly!
+                    if len(raw_lines) > 0 and len(parsed_lines) == 0:
+                        logger.warning(
+                            "Skipping replace_stock_doc_lines for doc_id=%s: %d raw lines yielded 0 parsed lines",
+                            header.fs_doc_id,
+                            len(raw_lines),
+                        )
+                    else:
+                        line_stats = self.store.replace_stock_doc_lines(
+                            fs_doc_id=header.fs_doc_id,
+                            lines=parsed_lines,
+                        )
+                        upserted += line_stats.upserted
+                        skipped += line_stats.skipped
 
             if not options.dry_run and self.store is not None and run_id is not None:
                 max_doc_id = max((h.fs_doc_id for h in parsed_headers), default=None)

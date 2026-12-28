@@ -176,6 +176,7 @@ class StoredStockDocMeta:
     doc_type: str | None = None
     invoice_no: str | None = None
     note: str | None = None
+    has_lines: bool = True
 
 
 @dataclass(slots=True)
@@ -308,8 +309,15 @@ class StoreProtocol(Protocol):
         incoming: list[RecipeLineRecord],
     ) -> SCD2Stats: ...
 
+    def get_existing_snapshot_dates(
+        self, *, start_date: date, end_date: date
+    ) -> set[date]: ...
+
     def upsert_daily_stock_snapshots(
-        self, records: list[DailyStockSnapshotRecord]
+        self,
+        records: list[DailyStockSnapshotRecord],
+        *,
+        update_stock_levels: bool = True,
     ) -> UpsertStats: ...
 
     def get_existing_stock_doc_headers(
@@ -540,11 +548,12 @@ WHERE (
 )
 """
 
-# 3. stock_docs (PK id)
+# 3. stock_docs (PK id) + has_lines check for missing-line self-heal
 SQL_SELECT_STOCK_DOCS_SINCE = """
-SELECT id, type, at, total_net, total_gross, invoice_no, note, closed
-FROM fruitsys.stock_docs
-WHERE at >= %s
+SELECT d.id, d.type, d.at, d.total_net, d.total_gross, d.invoice_no, d.note, d.closed,
+       EXISTS (SELECT 1 FROM fruitsys.stock_doc_lines l WHERE l.doc_id = d.id) AS has_lines
+FROM fruitsys.stock_docs d
+WHERE d.at >= %s
 """
 
 SQL_UPSERT_STOCK_DOC = """
@@ -632,6 +641,13 @@ INSERT INTO fruitsys.stock_levels (
     group_name, unit, qty, fifo_price, last_price, value, vat_rate
 )
 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+"""
+
+SQL_GET_EXISTING_SNAPSHOT_DATES = """
+SELECT DISTINCT snapshot_date
+FROM fruitsys.daily_stock_snapshots
+WHERE snapshot_date BETWEEN %s AND %s
+ORDER BY snapshot_date ASC
 """
 
 # Real deployed 012 table: PK (snapshot_date, warehouse_id, ingredient_name)
@@ -1583,12 +1599,29 @@ class PostgresStore:
         self._conn.commit()
         return UpsertStats(upserted=len(rows), skipped=0)
 
+    def get_existing_snapshot_dates(
+        self, *, start_date: date, end_date: date
+    ) -> set[date]:
+        with self._conn.cursor() as cur:
+            self._exec(cur, SQL_GET_EXISTING_SNAPSHOT_DATES, (start_date, end_date))
+            rows = cur.fetchall()
+        dates: set[date] = set()
+        for r in rows:
+            if r and r[0] is not None:
+                d = r[0] if isinstance(r[0], date) and not isinstance(r[0], datetime) else parse_date(r[0])
+                if d is not None:
+                    dates.add(d)
+        return dates
+
     def upsert_daily_stock_snapshots(
-        self, records: list[DailyStockSnapshotRecord]
+        self,
+        records: list[DailyStockSnapshotRecord],
+        *,
+        update_stock_levels: bool = True,
     ) -> UpsertStats:
         """Upsert deduplicated snapshots directly into deployed `fruitsys.daily_stock_snapshots`
         (PK `(snapshot_date, warehouse_id, ingredient_name)`, feeding `analytics.mv_stock_valuation`)
-        AND refresh the date slice in `fruitsys.stock_levels`.
+        and, when `update_stock_levels=True` (latest date only), refresh `fruitsys.stock_levels`.
         """
         if not records:
             return UpsertStats(upserted=0, skipped=0)
@@ -1601,7 +1634,8 @@ class PostgresStore:
         upserted = skipped = 0
         with self._conn.cursor() as cur:
             for (wh_id, snap_date), slice_recs in by_slice.items():
-                self._exec(cur, SQL_DELETE_STOCK_LEVELS_SLICE, (wh_id, snap_date))
+                if update_stock_levels:
+                    self._exec(cur, SQL_DELETE_STOCK_LEVELS_SLICE, (wh_id, snap_date))
                 for rec in slice_recs:
                     ing_name = rec.pk_ingredient_name
                     self._exec(
@@ -1625,23 +1659,24 @@ class PostgresStore:
                         upserted += 1
                     else:
                         skipped += 1
-                    self._exec(
-                        cur,
-                        SQL_INSERT_STOCK_LEVEL,
-                        (
-                            rec.fs_warehouse_id,
-                            rec.at,
-                            rec.fs_ingredient_id,
-                            ing_name,
-                            rec.group_name,
-                            rec.unit_code,
-                            rec.book_qty,
-                            rec.fifo_unit_cost,
-                            rec.last_unit_cost,
-                            rec.effective_value,
-                            rec.vat_rate,
-                        ),
-                    )
+                    if update_stock_levels:
+                        self._exec(
+                            cur,
+                            SQL_INSERT_STOCK_LEVEL,
+                            (
+                                rec.fs_warehouse_id,
+                                rec.at,
+                                rec.fs_ingredient_id,
+                                ing_name,
+                                rec.group_name,
+                                rec.unit_code,
+                                rec.book_qty,
+                                rec.fifo_unit_cost,
+                                rec.last_unit_cost,
+                                rec.effective_value,
+                                rec.vat_rate,
+                            ),
+                        )
         self._conn.commit()
         return UpsertStats(upserted=upserted, skipped=skipped)
 
@@ -1824,6 +1859,7 @@ class PostgresStore:
                 doc_type=str(r[1]) if r[1] is not None else None,
                 invoice_no=str(r[5]) if r[5] is not None else None,
                 note=str(r[6]) if r[6] is not None else None,
+                has_lines=bool(r[8]) if len(r) > 8 and r[8] is not None else True,
             )
         return result
 

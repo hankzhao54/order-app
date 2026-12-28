@@ -282,3 +282,103 @@ def test_stock_doc_line_dq_flags_unit_price_and_bulk_qty_anomalies() -> None:
         a.severity == "P0" and a.details.get("code") == "UNIT_PRICE_ANOMALY_G_ML"
         for a in alerts.emitted
     )
+
+
+def test_stock_doc_lines_never_wiped_on_parse_failure_and_missing_lines_self_heal() -> None:
+    """Regression test for Bug 2:
+    1. If raw_lines is non-empty but 0 lines parse, existing stock_doc_lines MUST NOT be wiped.
+    2. If a stock_doc header exists with 0 rows in stock_doc_lines, unchanged header still triggers
+       tranzakcio_tetel fetch on re-run so missing lines self-heal automatically.
+    """
+    run_date = date(2026, 12, 27)
+    tetel_calls: list[int] = []
+    mode = {"phase": "missing_lines_self_heal"}
+
+    live_header = {
+        "tranzakciolistaid": 10065,
+        "tranzakciotipus": "bevetelezes",
+        "szamlaszam": "INV-10065",
+        "datum": "2026-12-20",
+        "raktarid": 7,
+        "lezarva": 1,
+        "osszeg": "1 210,00",
+        "brutto": "1 536,70",
+    }
+    live_line = {
+        "bertek": 1536.7,
+        "nertek": 1210,
+        "afa_nev": "Etel",
+        "tetelar": "6.05",
+        "btetelar": 7.6835,
+        "raktarid": "7",
+        "afa_ertek": "27",
+        "mennyiseg": 200,
+        "raktarnev": "TiKk Raktár",
+        "alapanyag_neve": "Pecorino",
+        "tranzakciolista_id": "10065",
+        "alapanyag_kiszereles_nev": "g",
+    }
+    bad_line = {
+        "alapanyag_neve": "Broken",
+        "mennyiseg": "NOT_A_NUMBER",
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/raktar/index.php":
+            return httpx.Response(200, text=AUTHENTICATED_INDEX_HTML)
+        if request.url.path == "/raktar/tranzakcio_lista.php":
+            hdr = dict(live_header)
+            if mode["phase"] == "parse_failure_no_wipe":
+                hdr["megjegyzes"] = "header-updated-forcing-refetch"
+            return httpx.Response(200, json={"data": [hdr], "total": 1})
+        if request.url.path == "/raktar/tranzakcio_tetel.php":
+            doc_id = int(request.url.params["masterfilter"])
+            tetel_calls.append(doc_id)
+            if mode["phase"] == "missing_lines_self_heal":
+                return httpx.Response(200, json={"data": [live_line], "total": 1})
+            return httpx.Response(200, json={"data": [bad_line], "total": 1})
+        return httpx.Response(404)
+
+    settings = Settings(username="ro", password="pw", rate_limit_min_ms=0, rate_limit_max_ms=0)
+    store = InMemoryStore()
+    # Pre-seed header 10065 with ZERO lines in store.stock_doc_lines (simulating Run #1 failure)
+    from fruitsys_etl.parsers import parse_stock_doc_header
+
+    store.upsert_stock_doc(parse_stock_doc_header(live_header))
+    assert 10065 in store.stock_docs
+    assert 10065 not in store.stock_doc_lines
+
+    client = FruitSysClient(
+        base_url=settings.base_url,
+        username="ro",
+        password="pw",
+        rate_limit_min_ms=0,
+        rate_limit_max_ms=0,
+        transport=httpx.MockTransport(handler),
+        sleep_fn=lambda _: None,
+    )
+    runner = FruitSysSyncRunner(settings=settings, client=client, store=store)
+
+    with client:
+        # Phase 1: Unchanged header + 0 lines -> self-heals by fetching tranzakcio_tetel!
+        s1 = runner.run(SyncOptions(run_date=run_date, only_stages=frozenset({"stock_docs"})))
+        assert s1.stock_docs_delta_ids == [10065]
+        assert tetel_calls == [10065]
+        assert len(store.stock_doc_lines[10065]) == 1
+        healed = store.stock_doc_lines[10065][1]
+        assert healed.ingredient_name == "Pecorino"
+        assert healed.unit_code == "g"
+        assert healed.unit_price_net == Decimal("6.05")
+        assert healed.unit_price_gross == Decimal("7.6835")
+        assert healed.line_net == Decimal("1210")
+        assert healed.line_gross == Decimal("1536.7")
+        assert healed.fs_warehouse_id == 7
+
+        # Phase 2: Header mutates and tetel returns unparseable rows -> NEVER wipe existing lines!
+        tetel_calls.clear()
+        mode["phase"] = "parse_failure_no_wipe"
+        s2 = runner.run(SyncOptions(run_date=run_date, only_stages=frozenset({"stock_docs"})))
+        assert s2.stock_docs_delta_ids == [10065]
+        assert tetel_calls == [10065]
+        assert len(store.stock_doc_lines[10065]) == 1
+        assert store.stock_doc_lines[10065][1].ingredient_name == "Pecorino"

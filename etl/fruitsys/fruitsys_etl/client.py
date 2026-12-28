@@ -37,12 +37,20 @@ def is_login_html(
     *,
     expect_json: bool = True,
 ) -> bool:
-    """Detect panique/php-login-advanced HTTP 200 login HTML or unexpected HTML on JSON endpoints."""
+    """Detect panique/php-login-advanced HTTP 200 login HTML or unexpected HTML on JSON endpoints.
+
+    Live FruitSys PHP endpoints (e.g. `munkanapvalasztas_munkanapfeltolt.php`) sometimes serve
+    valid JSON (`{"munkanapok": [...]}`) with `Content-Type: text/html; charset=UTF-8`.
+    Therefore, when `expect_json=True`, a `text/html` response is treated as login HTML ONLY if
+    it contains login markers OR does NOT start with `{` / `[`.
+    """
     if not body:
         return False
     if _LOGIN_FORM_RE.search(body) or _LOGIN_TITLE_RE.search(body):
         return True
     if expect_json:
+        if body.lstrip().startswith(("{", "[")):
+            return False
         ct = (content_type or "").lower()
         if "text/html" in ct:
             return True

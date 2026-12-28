@@ -537,3 +537,78 @@ def test_master_endpoints_html_kendo_datasource_and_idempotent_sync() -> None:
         assert s2.status == "succeeded"
         assert s2.rows_upserted == 0
         assert s2.rows_skipped == s1.rows_upserted
+
+
+def test_historical_keszlet_backfill_skips_existing_dates_and_only_updates_stock_levels_on_latest() -> None:
+    """Regression test for Bug 3:
+    - Iterates backfill_from..backfill_to and skips dates already in daily_stock_snapshots
+    - Always refreshes backfill_to (latest date) even if already present
+    - ONLY updates fruitsys.stock_levels on the latest snapshot date (never duplicates historical rows)
+    """
+    from fruitsys_etl.parsers import extract_keszlet_griddata, parse_daily_stock_snapshot
+
+    keszlet_dates_requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/raktar/index.php":
+            return httpx.Response(200, text=AUTHENTICATED_INDEX_HTML)
+        if request.url.path in {"/raktar/beszerzesiarlista.php", "/raktar/kalkulacios_query.php"}:
+            return httpx.Response(200, json=[])
+        if request.url.path == "/raktar/keszlet.php":
+            assert request.method == "POST"
+            form = parse_qs(request.content.decode("utf-8"))
+            keszlet_dates_requested.append(form["date"][0])
+            return httpx.Response(200, text=KESZLET_HTML_SAMPLE)
+        return httpx.Response(404)
+
+    settings = Settings(
+        username="ro",
+        password="pw",
+        restaurant_ids=(1,),
+        snapshot_warehouse_ids=(2,),
+        rate_limit_min_ms=0,
+        rate_limit_max_ms=0,
+    )
+    store = InMemoryStore()
+    sample_rows = extract_keszlet_griddata(KESZLET_HTML_SAMPLE)
+    # Pre-populate 2026-12-08, 2026-12-09, and 2026-12-11 (latest) in daily_stock_snapshots
+    for seeded_d in (date(2026, 12, 8), date(2026, 12, 9), date(2026, 12, 11)):
+        recs = [
+            parse_daily_stock_snapshot(r, snapshot_date=seeded_d)
+            for r in sample_rows
+        ]
+        store.upsert_daily_stock_snapshots(recs, update_stock_levels=False)
+    store.stock_levels_dates_updated.clear()
+
+    client = FruitSysClient(
+        base_url=settings.base_url,
+        username="ro",
+        password="pw",
+        rate_limit_min_ms=0,
+        rate_limit_max_ms=0,
+        transport=httpx.MockTransport(handler),
+        sleep_fn=lambda _: None,
+    )
+    runner = FruitSysSyncRunner(settings=settings, client=client, store=store)
+
+    with client:
+        summary = runner.run(
+            SyncOptions(
+                run_date=date(2026, 12, 11),
+                backfill_from=date(2026, 12, 8),
+                backfill_to=date(2026, 12, 11),
+                only_stages=frozenset({"snapshots"}),
+            )
+        )
+
+    assert summary.status == "succeeded"
+    # 2026-12-08 and 2026-12-09 were skipped; 2026-12-10 was missing and fetched;
+    # 2026-12-11 (backfill_to) was always refreshed!
+    assert keszlet_dates_requested == ["2026-12-10 23:59", "2026-12-11 23:59"]
+    # daily_stock_snapshots now contains all 4 dates including newly filled 2026-12-10
+    assert store.get_existing_snapshot_dates(
+        start_date=date(2026, 12, 8), end_date=date(2026, 12, 11)
+    ) == {date(2026, 12, 8), date(2026, 12, 9), date(2026, 12, 10), date(2026, 12, 11)}
+    # fruitsys.stock_levels was ONLY updated for the latest date (2026-12-11), NOT 2026-12-10!
+    assert store.stock_levels_dates_updated == [date(2026, 12, 11)]
+    assert {d for (d, _, _) in store.stock_levels} == {date(2026, 12, 11)}

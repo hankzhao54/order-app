@@ -18,6 +18,7 @@ from fruitsys_etl.parsers import (
     parse_hu_decimal,
     parse_receipt,
     parse_stock_doc_header,
+    parse_stock_doc_line,
     parse_workday,
     terminal_prefix_of,
 )
@@ -212,6 +213,43 @@ def test_parse_stock_doc_header_supports_real_tranzakciolistaid() -> None:
     assert header.supplier_name == "Metro Kft."
     assert header.to_warehouse_id == 7
     assert header.closed is True
+
+
+def test_parse_stock_doc_line_exact_live_tranzakcio_tetel_keys() -> None:
+    """Regression test for Bug 2: exact live tranzakcio_tetel.php wire keys."""
+    raw = {
+        "bertek": 1536.7,
+        "nertek": 1210,
+        "afa_nev": "Etel",
+        "tetelar": "6.05",
+        "btetelar": 7.6835,
+        "raktarid": "7",
+        "afa_ertek": "27",
+        "mennyiseg": 200,
+        "raktarnev": "TiKk Raktár",
+        "alapanyag_neve": "Pecorino",
+        "tranzakciolista_id": "10065",
+        "alapanyag_kiszereles_nev": "g",
+    }
+    line = parse_stock_doc_line(
+        raw,
+        fs_doc_id=10065,
+        default_line_no=1,
+        default_doc_date=date(2026, 12, 20),
+        default_warehouse_id=None,
+    )
+    assert line.fs_doc_id == 10065
+    assert line.line_no == 1
+    assert line.ingredient_name == "Pecorino"
+    assert line.unit_code == "g"
+    assert line.qty == Decimal("200")
+    assert line.unit_price_net == Decimal("6.05")
+    assert line.unit_price_gross == Decimal("7.6835")
+    assert line.line_net == Decimal("1210")
+    assert line.line_gross == Decimal("1536.7")
+    assert line.vat_rate == Decimal("27")
+    assert line.fs_warehouse_id == 7
+    assert line.warehouse_name == "TiKk Raktár"
 
 
 def test_terminal_prefix_of_and_canonical_hash() -> None:

@@ -412,3 +412,45 @@ def test_dead_letter_isolation_logs_bad_rows_without_aborting_batch() -> None:
         )
         assert s2.rows_upserted == 0
         assert s2.rows_skipped == 2
+
+
+def test_postgres_store_historical_snapshots_skip_stock_levels_and_stock_doc_has_lines() -> None:
+    from fruitsys_etl.parsers import parse_daily_stock_snapshot
+
+    conn = RecordingConnection(
+        fetchall_queue=[
+            [(date(2026, 12, 8),), (date(2026, 12, 9),)],
+            [(10065, "bevetelezes", date(2026, 12, 20), Decimal("1210"), Decimal("1536.7"), "INV-1", None, True, False)],
+        ]
+    )
+    store = PostgresStore(conn)
+
+    existing_dates = store.get_existing_snapshot_dates(
+        start_date=date(2026, 12, 8),
+        end_date=date(2026, 12, 11),
+    )
+    assert existing_dates == {date(2026, 12, 8), date(2026, 12, 9)}
+    assert "fruitsys.daily_stock_snapshots" in conn.executed[-1][0]
+
+    headers = store.get_existing_stock_doc_headers(since_date=date(2026, 9, 1))
+    assert headers[10065].has_lines is False
+    assert "fruitsys.stock_doc_lines" in conn.executed[-1][0]
+
+    conn.executed.clear()
+    rec = parse_daily_stock_snapshot(
+        {
+            "raktarid": 2,
+            "alapanyag_id": 101,
+            "alapanyagnev": "Liszt",
+            "kiszerelesnev": "kg",
+            "keszleten": "10,0",
+            "fifoar": "400,0",
+            "utolsoar": "410,0",
+            "ertek": "4 000,0",
+        },
+        snapshot_date=date(2026, 12, 10),
+    )
+    store.upsert_daily_stock_snapshots([rec], update_stock_levels=False)
+    sqls = [sql for sql, _ in conn.executed]
+    assert any("INSERT INTO fruitsys.daily_stock_snapshots" in s for s in sqls)
+    assert not any("fruitsys.stock_levels" in s for s in sqls)
