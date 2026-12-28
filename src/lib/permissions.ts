@@ -72,7 +72,7 @@ export function navFor(role: Role | null | undefined): NavItem[] {
 
 export function homeFor(role: Role | null | undefined): string {
   switch (role) {
-    case 'admin': return '/admin'
+    case 'admin': return '/analytics'   // owner lands on the company-wide Business Overview
     case 'kitchen_manager': return '/kitchen'
     case 'driver': return '/dispatch'
     case 'bar_staff': return '/inventory'

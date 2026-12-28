@@ -28,7 +28,7 @@ export const hu: Record<MessageKey, string> = {
   'nav.labels': 'Címkék',
   'nav.history': 'Előzmények',
   'nav.reports': 'Riportok',
-  'nav.analytics': 'Elemzés',
+  'nav.analytics': 'Áttekintés',
   'nav.catalog': 'Termékek',
   'nav.suppliers': 'Beszállítók',
   'nav.locations': 'Helyszínek',

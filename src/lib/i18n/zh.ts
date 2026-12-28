@@ -28,7 +28,7 @@ export const zh: Record<MessageKey, string> = {
   'nav.labels': '标签',
   'nav.history': '历史',
   'nav.reports': '报表',
-  'nav.analytics': '经营分析',
+  'nav.analytics': '经营总览',
   'nav.catalog': '商品目录',
   'nav.suppliers': '供应商',
   'nav.locations': '门店管理',
