@@ -1,10 +1,11 @@
-"""Daily incremental, backfill, watermark-bootstrap, and retry-unclosed orchestrator for FruitSys ETL."""
+"""Daily incremental, backfill, watermark-bootstrap, and retry-unclosed orchestrator for FruitSys ETL.
+
+Aligned 100% with real deployed `012_sync_ops_and_analytics.sql` and live-verified FruitSys wire protocols.
+"""
 
 from __future__ import annotations
 
-import json
 import logging
-import uuid
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -35,7 +36,7 @@ from fruitsys_etl.parsers import (
     StockDocHeaderRecord,
     StockDocLineRecord,
     WorkdayRecord,
-    extract_honapok_workdays,
+    extract_kendo_datasource_data,
     extract_keszlet_griddata,
     parse_daily_stock_snapshot,
     parse_hu_decimal,
@@ -54,6 +55,22 @@ logger = logging.getLogger(__name__)
 SOURCE_NAME = "fruitsys"
 
 
+def iter_year_months(start_date: date, end_date: date) -> list[tuple[int, int]]:
+    """Return every `(year, month)` from `start_date` through `end_date` inclusive."""
+    if end_date < start_date:
+        return [(start_date.year, start_date.month)]
+    months: list[tuple[int, int]] = []
+    y, m = start_date.year, start_date.month
+    while (y, m) <= (end_date.year, end_date.month):
+        months.append((y, m))
+        if m == 12:
+            y += 1
+            m = 1
+        else:
+            m += 1
+    return months
+
+
 @dataclass(frozen=True, slots=True)
 class SyncOptions:
     run_date: date
@@ -63,11 +80,11 @@ class SyncOptions:
     dry_run: bool = False
     only_stages: frozenset[str] | None = None
     refresh_analytics: bool = False
-    historical_keszlet: bool = False
 
     @property
     def run_kind(self) -> str:
-        """Maps cleanly to sync_ops.sync_runs.kind CHECK ('full','incremental','backfill')."""
+        if self.retry_unclosed:
+            return "retry_unclosed"
         if self.backfill_from is not None:
             return "backfill"
         return "incremental"
@@ -90,7 +107,7 @@ class SyncOptions:
 
 @dataclass(slots=True)
 class SyncRunSummary:
-    run_id: uuid.UUID | None = None
+    run_id: int | None = None
     status: str = "succeeded"
     rows_fetched: int = 0
     rows_upserted: int = 0
@@ -107,14 +124,7 @@ def detect_changed_stock_docs(
     incoming_headers: list[StockDocHeaderRecord],
     existing_map: dict[int, StoredStockDocMeta],
 ) -> tuple[list[StockDocHeaderRecord], int]:
-    """Identify new or modified stock doc headers (including 110-day backdated changes).
-
-    A document requires detail (`tranzakcio_tetel`) fetch if:
-    - `fs_doc_id` is new, OR
-    - `payload_hash` (when stored) differs, OR
-    - `closed` (`lezarva`), `net_total`/`gross_total` (`osszeg`), `doc_date` (`datum`),
-      `doc_type`, `invoice_no`, or `note` changed.
-    """
+    """Identify new or modified stock doc headers (including 110-day backdated changes)."""
     changed: list[StockDocHeaderRecord] = []
     skipped = 0
 
@@ -130,6 +140,7 @@ def detect_changed_stock_docs(
         )
         is_modified = (
             hash_differs
+            or not existing.has_lines
             or existing.closed != header.closed
             or existing.doc_date != header.doc_date
             or existing.net_total != header.net_total
@@ -179,12 +190,17 @@ class FruitSysSyncRunner:
             options = SyncOptions(run_date=today)
 
         summary = SyncRunSummary()
-        run_id: uuid.UUID | None = None
+        run_id: int | None = None
         if not options.dry_run and self.store is not None:
             run_id = self.store.start_sync_run(
-                source=SOURCE_NAME,
                 kind=options.run_kind,
                 note=f"job={options.job_type} run_date={options.run_date.isoformat()}",
+                detail={
+                    "job_type": options.job_type,
+                    "run_date": options.run_date.isoformat(),
+                    "backfill_from": options.backfill_from.isoformat() if options.backfill_from else None,
+                    "backfill_to": options.backfill_to.isoformat() if options.backfill_to else None,
+                },
             )
             summary.run_id = run_id
 
@@ -203,13 +219,12 @@ class FruitSysSyncRunner:
                 if options.stage_enabled("slices"):
                     self._sync_workday_slices(run_id, options, summary)
 
-            if (
-                not options.dry_run
-                and self.store is not None
-                and (options.refresh_analytics or self.settings.analytics_refresh_sql)
-                and self.settings.analytics_refresh_sql
-            ):
-                self.store.run_analytics_refresh(self.settings.analytics_refresh_sql)
+            if not options.dry_run and self.store is not None:
+                refresh_sql = self.settings.analytics_refresh_sql
+                if options.refresh_analytics and not refresh_sql:
+                    refresh_sql = "SELECT analytics.refresh_all();"
+                if refresh_sql:
+                    self.store.run_analytics_refresh(refresh_sql)
 
             if options.dry_run:
                 summary.status = "dry_run"
@@ -224,35 +239,61 @@ class FruitSysSyncRunner:
                     f"upserted={summary.rows_upserted} skipped={summary.rows_skipped} "
                     f"failed={summary.rows_failed}"
                 )
-                self.store.finish_sync_run(run_id, status="succeeded", note=note)
+                self.store.finish_sync_run(
+                    run_id,
+                    status="succeeded",
+                    rows_in=summary.rows_fetched,
+                    rows_out=summary.rows_upserted,
+                    note=note,
+                    detail={
+                        "job_type": options.job_type,
+                        "rows_fetched": summary.rows_fetched,
+                        "rows_upserted": summary.rows_upserted,
+                        "rows_skipped": summary.rows_skipped,
+                        "rows_failed": summary.rows_failed,
+                        "steps_completed": summary.steps_completed,
+                    },
+                )
             return summary
 
         except AuthRetryExhaustedError as exc:
             summary.status = "failed"
             summary.error_summary = str(exc)
             if run_id is not None and self.store is not None:
-                self.store.finish_sync_run(run_id, status="failed", note=str(exc))
+                self.store.finish_sync_run(
+                    run_id,
+                    status="failed",
+                    rows_in=summary.rows_fetched,
+                    rows_out=summary.rows_upserted,
+                    note=str(exc),
+                )
             raise
         except Exception as exc:
             summary.status = "failed"
             summary.error_summary = str(exc)
             if run_id is not None and self.store is not None:
-                self.store.finish_sync_run(run_id, status="failed", note=str(exc))
+                self.store.finish_sync_run(
+                    run_id,
+                    status="failed",
+                    rows_in=summary.rows_fetched,
+                    rows_out=summary.rows_upserted,
+                    note=str(exc),
+                )
             self.alerts.emit_job_failure(
                 message=f"FruitSys ETL run failed: {exc}",
-                run_id=str(run_id) if run_id is not None else None,
+                run_id=run_id,
                 details={"job_type": options.job_type, "run_date": options.run_date.isoformat()},
             )
             raise
 
-    def _start_step(self, run_id: uuid.UUID | None, step_name: str) -> uuid.UUID | None:
+    def _start_step(self, run_id: int | None, step_name: str) -> int | None:
         if run_id is None or self.store is None:
             return None
         return self.store.start_sync_step(run_id=run_id, step=step_name)
 
     def _finish_step(
         self,
-        step_id: uuid.UUID | None,
+        step_id: int | None,
         *,
         status: str,
         rows_read: int,
@@ -261,30 +302,25 @@ class FruitSysSyncRunner:
     ) -> None:
         if step_id is None or self.store is None:
             return
-        db_status = status if status in {"running", "succeeded", "failed", "skipped"} else "succeeded"
-        self.store.finish_sync_step(
-            step_id,
-            status=db_status,
-            rows_read=rows_read,
-            rows_written=rows_written,
-            detail=detail,
-        )
+        note = f"read={rows_read} written={rows_written}" + (f" {detail}" if detail else "")
+        self.store.finish_sync_step(step_id, status=status, rows=rows_written, note=note)
 
     def _record_dead_letter(
         self,
         *,
-        run_id: uuid.UUID | None,
+        run_id: int | None,
         entity: str,
         source_pk: str | None,
         message: str,
         payload: Any,
     ) -> None:
-        if run_id is None or self.store is None:
+        if self.store is None:
             return
         self.store.record_sync_error(
             run_id=run_id,
+            source=SOURCE_NAME,
             entity=entity,
-            source_pk=source_pk,
+            ref=source_pk,
             message=message,
             payload=payload,
         )
@@ -294,19 +330,22 @@ class FruitSysSyncRunner:
         issues: list[DQIssue],
         summary: SyncRunSummary,
         *,
-        run_id: uuid.UUID | None,
+        run_date: date | None = None,
+        restaurant_id: int | None = None,
     ) -> None:
         for issue in issues:
             summary.dq_issues.append(issue)
-            if run_id is not None and self.store is not None:
+            if self.store is not None:
                 self.store.record_dq_flag(
-                    run_id=run_id,
                     severity=issue.severity if issue.severity in {"P0", "P1", "P2"} else "P2",
-                    entity=issue.entity_name,
-                    ref=issue.external_id,
+                    kind=issue.code,
+                    entity_type=issue.entity_name,
+                    entity_ref=issue.external_id,
                     warehouse_id=issue.fs_warehouse_id,
-                    code=issue.code,
-                    detail=issue.message,
+                    restaurant_id=restaurant_id,
+                    business_date=run_date,
+                    label=issue.message[:200],
+                    detail=issue.details,
                 )
             if issue.severity == "P0":
                 self.alerts.emit_dq_p0_anomaly(
@@ -317,15 +356,28 @@ class FruitSysSyncRunner:
                     details=issue.details,
                 )
 
+    def _fetch_rows_for_spec(
+        self, spec: EndpointSpec, *, params: dict[str, Any] | None = None
+    ) -> list[dict[str, Any]]:
+        """Fetch rows from either JSON Kendo endpoints or HTML pages embedding Kendo `dataSource.data`."""
+        assert spec.path is not None
+        if spec.response_format == "html_kendo_datasource":
+            body = self.client.get_html(spec.path, params=params or None)
+            return extract_kendo_datasource_data(body)
+        return unwrap_kendo_rows(self.client.get_json(spec.path, params=params or None))
+
     # ------------------------------------------------------------------
     # 1. Master Endpoints (14 verified -> fruitsys_raw.pages + 14 fruitsys.* tables)
     # ------------------------------------------------------------------
     def _sync_master_endpoints(
         self,
-        run_id: uuid.UUID | None,
+        run_id: int | None,
         options: SyncOptions,
         summary: SyncRunSummary,
     ) -> None:
+        run_ts = datetime(
+            options.run_date.year, options.run_date.month, options.run_date.day, 23, 59, 0, tzinfo=BUDAPEST_TZ
+        )
         for spec in self.registry.by_category("master"):
             if not spec.is_configured or not spec.path:
                 continue
@@ -334,7 +386,7 @@ class FruitSysSyncRunner:
                 for rid in self.settings.restaurant_ids:
                     params = dict(spec.default_params)
                     params["etterem"] = rid
-                    scopes.append((f"etterem:{rid}", params, rid))
+                    scopes.append((f"etterem={rid}", params, rid))
             else:
                 scopes.append(("global", dict(spec.default_params), None))
 
@@ -342,8 +394,7 @@ class FruitSysSyncRunner:
                 step_id = self._start_step(run_id, f"master:{spec.name}:{scope_key}")
                 fetched = upserted = skipped = failed = 0
                 try:
-                    raw_payload = self.client.get_json(spec.path, params=params or None)
-                    rows = unwrap_kendo_rows(raw_payload)
+                    rows = self._fetch_rows_for_spec(spec, params=params or None)
                     fetched = len(rows)
 
                     if not options.dry_run and self.store is not None and run_id is not None:
@@ -377,8 +428,8 @@ class FruitSysSyncRunner:
                         self.store.upsert_watermark(
                             source=SOURCE_NAME,
                             entity=f"{spec.name}:{scope_key}",
-                            watermark=options.run_date.isoformat(),
-                            rows_delta=upserted,
+                            watermark=run_ts,
+                            last_id=fetched,
                         )
 
                     summary.rows_fetched += fetched
@@ -421,11 +472,11 @@ class FruitSysSyncRunner:
                     )
 
     # ------------------------------------------------------------------
-    # 2. Recipes (fruitsys.recipe_lines + SCD2 fruitsys.recipe_versions)
+    # 2. Recipes (1-based positive pagination pageIndex=1..N, size=5000!)
     # ------------------------------------------------------------------
     def _sync_recipes(
         self,
-        run_id: uuid.UUID | None,
+        run_id: int | None,
         options: SyncOptions,
         summary: SyncRunSummary,
     ) -> None:
@@ -433,15 +484,31 @@ class FruitSysSyncRunner:
         if not spec.is_configured or not spec.path:
             return
 
+        run_ts = datetime(
+            options.run_date.year, options.run_date.month, options.run_date.day, 23, 59, 0, tzinfo=BUDAPEST_TZ
+        )
+        page_size = max(1, int(spec.default_params.get("size", 5000)))
+
         for rid in self.settings.restaurant_ids:
-            scope_key = f"etterem:{rid}"
+            scope_key = f"etterem={rid}"
             step_id = self._start_step(run_id, f"recipes:{scope_key}")
             fetched = upserted = skipped = failed = 0
             try:
-                params = dict(spec.default_params)
-                params["etterem"] = rid
-                raw_payload = self.client.get_json(spec.path, params=params)
-                rows = unwrap_kendo_rows(raw_payload)
+                rows: list[dict[str, Any]] = []
+                page_idx = 1
+                while page_idx <= 50:
+                    params = dict(spec.default_params)
+                    params.update({"etterem": rid, "pageIndex": page_idx, "size": page_size})
+                    payload = self.client.get_json(spec.path, params=params)
+                    batch = unwrap_kendo_rows(payload)
+                    rows.extend(batch)
+                    total = parse_int(payload.get("total")) if isinstance(payload, dict) else None
+                    if not batch or len(batch) < page_size:
+                        break
+                    if total is not None and len(rows) >= total:
+                        break
+                    page_idx += 1
+
                 fetched = len(rows)
 
                 valid_records: list[RecipeLineRecord] = []
@@ -462,7 +529,7 @@ class FruitSysSyncRunner:
                 if not options.dry_run and self.store is not None and run_id is not None:
                     self.store.upsert_raw_page(
                         source=spec.name,
-                        params=params,
+                        params={"etterem": rid},
                         rows=rows,
                     )
                     scd2_stats: SCD2Stats = self.store.apply_recipe_scd2(
@@ -475,8 +542,8 @@ class FruitSysSyncRunner:
                     self.store.upsert_watermark(
                         source=SOURCE_NAME,
                         entity=f"recipes:{scope_key}",
-                        watermark=options.run_date.isoformat(),
-                        rows_delta=upserted,
+                        watermark=run_ts,
+                        last_id=len(valid_records),
                     )
 
                 summary.rows_fetched += fetched
@@ -519,48 +586,25 @@ class FruitSysSyncRunner:
                 )
 
     # ------------------------------------------------------------------
-    # 3. Daily Snapshots (purchase_prices, cost_calc, keszlet.php -> stock_levels)
+    # 3. Daily Snapshots (beszerzesiarlista, kalkulacios [non-fatal], keszlet.php POST)
     # ------------------------------------------------------------------
-    def _fetch_keszlet_html(
-        self,
-        spec: EndpointSpec,
-        *,
-        snapshot_date: date,
-        historical: bool,
-    ) -> str:
-        """Fetch keszlet.php either via default GET or via confirmed historical/per-warehouse POST form."""
-        assert spec.path is not None
-        if historical:
-            storage_csv = ",".join(str(w) for w in self.settings.snapshot_warehouse_ids)
-            date_str = f"{snapshot_date.isoformat()} 23:59:00"
-            kiszt = str(spec.default_params.get("kiszt", "1"))
-            raktarankent = str(spec.default_params.get("raktarankent", "1"))
-            return self.client.post_form_html(
-                spec.path,
-                data={
-                    "ido": date_str,
-                    "kisztip": kiszt,
-                    "storage": storage_csv,
-                    "date": date_str,
-                    "kiszt": kiszt,
-                    "raktarankent": raktarankent,
-                },
-            )
-        return self.client.get_html(spec.path)
-
     def _sync_snapshots(
         self,
-        run_id: uuid.UUID | None,
+        run_id: int | None,
         options: SyncOptions,
         summary: SyncRunSummary,
     ) -> None:
-        # 3a. Purchase prices -> fruitsys.purchase_prices
+        run_ts = datetime(
+            options.run_date.year, options.run_date.month, options.run_date.day, 23, 59, 0, tzinfo=BUDAPEST_TZ
+        )
+
+        # 3a. Purchase prices -> fruitsys.purchase_prices (HTML Kendo dataSource.data)
         pp_spec = self.registry.get("beszerzesiarlista")
         if pp_spec.is_configured and pp_spec.path:
             step_id = self._start_step(run_id, f"snapshot:beszerzesiarlista:{options.run_date.isoformat()}")
             fetched = upserted = skipped = 0
             try:
-                rows = unwrap_kendo_rows(self.client.get_json(pp_spec.path))
+                rows = self._fetch_rows_for_spec(pp_spec)
                 fetched = len(rows)
                 if not options.dry_run and self.store is not None and run_id is not None:
                     changed = self.store.upsert_raw_page(
@@ -573,8 +617,8 @@ class FruitSysSyncRunner:
                     self.store.upsert_watermark(
                         source=SOURCE_NAME,
                         entity="beszerzesiarlista",
-                        watermark=options.run_date.isoformat(),
-                        rows_delta=upserted,
+                        watermark=run_ts,
+                        last_id=fetched,
                     )
                 summary.rows_fetched += fetched
                 summary.rows_upserted += upserted
@@ -591,14 +635,21 @@ class FruitSysSyncRunner:
                 self._finish_step(
                     step_id, status="failed", rows_read=fetched, rows_written=upserted, detail=str(exc)
                 )
+                self._record_dead_letter(
+                    run_id=run_id,
+                    entity="beszerzesiarlista",
+                    source_pk=options.run_date.isoformat(),
+                    message=f"{type(exc).__name__}: {exc}",
+                    payload=None,
+                )
 
-        # 3b. Cost calculation -> fruitsys.cost_calc (etterem x tipus)
+        # 3b. Cost calculation -> fruitsys.cost_calc (NON-FATAL: HTTP 500 logged without blocking run!)
         cc_spec = self.registry.get("kalkulacios_query")
         if cc_spec.is_configured and cc_spec.path:
             tipus_values = cc_spec.extra_param_grid.get("tipus", ("1",))
             for rid in self.settings.restaurant_ids:
                 for tipus in tipus_values:
-                    scope_key = f"etterem:{rid}:tipus:{tipus}"
+                    scope_key = f"etterem={rid}:tipus={tipus}"
                     step_id = self._start_step(run_id, f"snapshot:kalkulacios:{scope_key}")
                     fetched = upserted = skipped = 0
                     try:
@@ -631,112 +682,259 @@ class FruitSysSyncRunner:
                         )
                         raise
                     except Exception as exc:
-                        summary.rows_failed += 1
-                        self._finish_step(
-                            step_id, status="failed", rows_read=fetched, rows_written=upserted, detail=str(exc)
+                        logger.warning(
+                            "Non-fatal error fetching kalkulacios_query (%s): %s", scope_key, exc
                         )
-
-        # 3c. Daily stock snapshots (keszlet.php -> fruitsys.stock_levels + optional 012 daily_stock_snapshots)
-        kz_spec = self.registry.get("keszlet")
-        if kz_spec.is_configured and kz_spec.path:
-            scope_key = options.run_date.isoformat()
-            step_id = self._start_step(run_id, f"snapshots:{scope_key}")
-            fetched = upserted = skipped = failed = 0
-            try:
-                html = self._fetch_keszlet_html(
-                    kz_spec,
-                    snapshot_date=options.run_date,
-                    historical=options.historical_keszlet,
-                )
-                raw_rows = extract_keszlet_griddata(html)
-                fetched = len(raw_rows)
-
-                flagged_records: list[DailyStockSnapshotRecord] = []
-                for idx, row in enumerate(raw_rows):
-                    try:
-                        rec = parse_daily_stock_snapshot(row, snapshot_date=options.run_date)
-                    except ParseError as exc:
-                        failed += 1
-                        ext_id = str(row.get("alapanyagid") or row.get("id") or f"idx:{idx}")
+                        if not cc_spec.non_fatal:
+                            summary.rows_failed += 1
+                        self._finish_step(
+                            step_id,
+                            status="warning" if cc_spec.non_fatal else "failed",
+                            rows_read=fetched,
+                            rows_written=upserted,
+                            detail=f"non_fatal={cc_spec.non_fatal} {exc}",
+                        )
                         self._record_dead_letter(
                             run_id=run_id,
-                            entity="snapshots",
-                            source_pk=ext_id,
-                            message=f"KESZLET_PARSE_ERROR: {exc}",
-                            payload=row,
+                            entity="kalkulacios_query",
+                            source_pk=scope_key,
+                            message=f"{type(exc).__name__}: {exc}",
+                            payload=None,
                         )
-                        continue
 
-                    issues = check_daily_stock_snapshot(rec)
-                    self._emit_dq_issues(issues, summary, run_id=run_id)
-                    dq_flag = format_dq_flag(issues)
-                    if dq_flag:
-                        rec = replace(rec, dq_flag=dq_flag)
-                    flagged_records.append(rec)
-
-                if not options.dry_run and self.store is not None and run_id is not None:
-                    page_changed = self.store.upsert_raw_page(
-                        source="keszlet",
-                        params={"at": f"{options.run_date.isoformat()} 23:59:00"},
-                        rows=raw_rows,
+        # 3c. Daily stock snapshots via live-verified POST /raktar/keszlet.php per warehouse
+        # Supports multi-day historical backfill skipping already-populated dates (always refreshes latest date)
+        # and ONLY updates `fruitsys.stock_levels` for the latest date!
+        kz_spec = self.registry.get("keszlet")
+        if kz_spec.is_configured and kz_spec.path:
+            target_end = options.backfill_to or options.run_date
+            existing_dates: set[date] = set()
+            if options.backfill_from is not None:
+                existing_dates = (
+                    self.store.get_existing_snapshot_dates(
+                        start_date=options.backfill_from,
+                        end_date=target_end,
                     )
-                    if page_changed:
-                        stats = self.store.upsert_daily_stock_snapshots(flagged_records)
-                        upserted, skipped = stats.upserted, stats.skipped
+                    if self.store is not None
+                    else set()
+                )
+                snapshot_dates: list[date] = []
+                cur_d = options.backfill_from
+                while cur_d <= target_end:
+                    if cur_d not in existing_dates or cur_d == target_end:
+                        snapshot_dates.append(cur_d)
+                    cur_d += timedelta(days=1)
+            else:
+                snapshot_dates = [options.run_date]
+
+            kiszt = str(kz_spec.default_params.get("kiszt", "0"))
+            raktarankent = str(kz_spec.default_params.get("raktarankent", "1"))
+            wh_ids = self.settings.snapshot_warehouse_ids
+
+            for snap_date in snapshot_dates:
+                scope_key = snap_date.isoformat()
+                snap_ts = datetime(
+                    snap_date.year, snap_date.month, snap_date.day, 23, 59, 0, tzinfo=BUDAPEST_TZ
+                )
+                is_latest_date = snap_date == target_end
+                step_id = self._start_step(run_id, f"snapshots:{scope_key}")
+                fetched = upserted = skipped = failed = 0
+                try:
+                    date_str = f"{scope_key} 23:59"
+                    all_raw_rows: list[dict[str, Any]] = []
+                    flagged_records: list[DailyStockSnapshotRecord] = []
+
+                    if kz_spec.http_method.upper() == "POST" and wh_ids:
+                        for wh_id in wh_ids:
+                            html = self.client.post_form_html(
+                                kz_spec.path,
+                                data={
+                                    "storage": str(wh_id),
+                                    "date": date_str,
+                                    "kiszt": kiszt,
+                                    "raktarankent": raktarankent,
+                                },
+                            )
+                            raw_rows = extract_keszlet_griddata(html)
+                            fetched += len(raw_rows)
+                            all_raw_rows.extend(raw_rows)
+                            for idx, row in enumerate(raw_rows):
+                                try:
+                                    rec = parse_daily_stock_snapshot(
+                                        row,
+                                        snapshot_date=snap_date,
+                                        snapshot_at=snap_ts,
+                                        default_warehouse_id=wh_id,
+                                    )
+                                except ParseError as exc:
+                                    failed += 1
+                                    ext_id = str(row.get("alapanyag_id") or row.get("alapanyagid") or f"{wh_id}:{idx}")
+                                    self._record_dead_letter(
+                                        run_id=run_id,
+                                        entity="snapshots",
+                                        source_pk=ext_id,
+                                        message=f"KESZLET_PARSE_ERROR: {exc}",
+                                        payload=row,
+                                    )
+                                    continue
+                                issues = check_daily_stock_snapshot(rec)
+                                self._emit_dq_issues(issues, summary, run_date=snap_date)
+                                dq_flag = format_dq_flag(issues)
+                                if dq_flag:
+                                    rec = replace(rec, dq_flag=dq_flag)
+                                flagged_records.append(rec)
                     else:
-                        skipped = len(flagged_records)
-                    self.store.upsert_watermark(
-                        source=SOURCE_NAME,
+                        html = self.client.get_html(kz_spec.path)
+                        raw_rows = extract_keszlet_griddata(html)
+                        fetched = len(raw_rows)
+                        all_raw_rows = raw_rows
+                        for idx, row in enumerate(raw_rows):
+                            try:
+                                rec = parse_daily_stock_snapshot(
+                                    row,
+                                    snapshot_date=snap_date,
+                                    snapshot_at=snap_ts,
+                                )
+                            except ParseError as exc:
+                                failed += 1
+                                ext_id = str(row.get("alapanyag_id") or row.get("alapanyagid") or f"idx:{idx}")
+                                self._record_dead_letter(
+                                    run_id=run_id,
+                                    entity="snapshots",
+                                    source_pk=ext_id,
+                                    message=f"KESZLET_PARSE_ERROR: {exc}",
+                                    payload=row,
+                                )
+                                continue
+                            issues = check_daily_stock_snapshot(rec)
+                            self._emit_dq_issues(issues, summary, run_date=snap_date)
+                            dq_flag = format_dq_flag(issues)
+                            if dq_flag:
+                                rec = replace(rec, dq_flag=dq_flag)
+                            flagged_records.append(rec)
+
+                    if not options.dry_run and self.store is not None and run_id is not None:
+                        page_changed = self.store.upsert_raw_page(
+                            source="keszlet",
+                            params={"at": date_str},
+                            rows=all_raw_rows,
+                        )
+                        needs_snapshot_fill = (
+                            options.backfill_from is not None and snap_date not in existing_dates
+                        )
+                        if page_changed or needs_snapshot_fill:
+                            stats = self.store.upsert_daily_stock_snapshots(
+                                flagged_records,
+                                update_stock_levels=is_latest_date,
+                            )
+                            upserted, skipped = stats.upserted, stats.skipped
+                        else:
+                            skipped = len(flagged_records)
+                        if is_latest_date:
+                            self.store.upsert_watermark(
+                                source=SOURCE_NAME,
+                                entity="stock_levels",
+                                watermark=snap_ts,
+                                last_id=len(flagged_records),
+                            )
+
+                    summary.rows_fetched += fetched
+                    summary.rows_upserted += upserted
+                    summary.rows_skipped += skipped
+                    summary.rows_failed += failed
+                    summary.steps_completed.append(f"{kz_spec.name}:{scope_key}")
+                    self._finish_step(
+                        step_id,
+                        status="succeeded",
+                        rows_read=fetched,
+                        rows_written=upserted,
+                        detail=f"skipped={skipped} failed={failed}",
+                    )
+                except AuthRetryExhaustedError:
+                    self._finish_step(
+                        step_id, status="failed", rows_read=fetched, rows_written=upserted, detail="AuthRetryExhaustedError"
+                    )
+                    raise
+                except Exception as exc:
+                    failed += 1
+                    summary.rows_failed += 1
+                    self._finish_step(
+                        step_id, status="failed", rows_read=fetched, rows_written=upserted, detail=str(exc)
+                    )
+                    self._record_dead_letter(
+                        run_id=run_id,
                         entity="snapshots",
-                        watermark=json.dumps(
-                            {
-                                "version": 2,
-                                "last_business_date": options.run_date.isoformat(),
-                                "max_at": f"{options.run_date.isoformat()}T23:59:00+01:00",
-                                "warehouse_count": len({r.fs_warehouse_id for r in flagged_records}),
-                            },
-                            sort_keys=True,
-                        ),
-                        rows_delta=upserted,
+                        source_pk=scope_key,
+                        message=f"{type(exc).__name__}: {exc}",
+                        payload=None,
                     )
 
-                summary.rows_fetched += fetched
-                summary.rows_upserted += upserted
-                summary.rows_skipped += skipped
-                summary.rows_failed += failed
-                summary.steps_completed.append(kz_spec.name)
-                self._finish_step(
-                    step_id,
-                    status="succeeded",
-                    rows_read=fetched,
-                    rows_written=upserted,
-                    detail=f"skipped={skipped} failed={failed}",
-                )
-            except AuthRetryExhaustedError:
-                self._finish_step(
-                    step_id, status="failed", rows_read=fetched, rows_written=upserted, detail="AuthRetryExhaustedError"
-                )
-                raise
-            except Exception as exc:
-                failed += 1
-                summary.rows_failed += 1
-                self._finish_step(
-                    step_id, status="failed", rows_read=fetched, rows_written=upserted, detail=str(exc)
-                )
-                self._record_dead_letter(
-                    run_id=run_id,
-                    entity="snapshots",
-                    source_pk=scope_key,
-                    message=f"{type(exc).__name__}: {exc}",
-                    payload=None,
-                )
+    # ------------------------------------------------------------------
+    # 4. Stock Docs with 1-based pagination & 110-day backdating delta detection
+    # ------------------------------------------------------------------
+    def _fetch_all_stock_doc_headers(
+        self,
+        list_spec: EndpointSpec,
+        *,
+        lookback_since: date,
+        window_end: date,
+    ) -> list[dict[str, Any]]:
+        """Paginate `tranzakcio_lista.php` using 1-based `pageIndex=1, 2, ...`, `size=2000`
+        until all `total` rows are collected (NEVER `pageIndex=-1`!).
+        """
+        assert list_spec.path is not None
+        page_size = max(1, int(list_spec.default_params.get("size", 2000)))
+        all_rows: list[dict[str, Any]] = []
+        page_idx = 1
+        while page_idx <= 100:
+            params = {
+                "pageIndex": page_idx,
+                "size": page_size,
+                "tol": lookback_since.isoformat(),
+                "ig": window_end.isoformat(),
+            }
+            payload = self.client.get_json(list_spec.path, params=params)
+            batch = unwrap_kendo_rows(payload)
+            all_rows.extend(batch)
+            total = parse_int(payload.get("total")) if isinstance(payload, dict) else None
+            if not batch or len(batch) < page_size:
+                break
+            if total is not None and len(all_rows) >= total:
+                break
+            page_idx += 1
+        return all_rows
 
-    # ------------------------------------------------------------------
-    # 4. Stock Docs with 110-day backdating delta detection
-    # ------------------------------------------------------------------
+    def _fetch_all_stock_doc_lines(
+        self,
+        line_spec: EndpointSpec,
+        *,
+        doc_id: int,
+    ) -> list[dict[str, Any]]:
+        """Fetch paginated lines from `tranzakcio_tetel.php` (`masterfilter=<id>, pageIndex=1..N, size=500`)."""
+        assert line_spec.path is not None
+        page_size = max(1, int(line_spec.default_params.get("size", 500)))
+        all_rows: list[dict[str, Any]] = []
+        page_idx = 1
+        while page_idx <= 50:
+            params = {
+                "masterfilter": doc_id,
+                "pageIndex": page_idx,
+                "size": page_size,
+            }
+            payload = self.client.get_json(line_spec.path, params=params)
+            batch = unwrap_kendo_rows(payload)
+            all_rows.extend(batch)
+            total = parse_int(payload.get("total")) if isinstance(payload, dict) else None
+            if not batch or len(batch) < page_size:
+                break
+            if total is not None and len(all_rows) >= total:
+                break
+            page_idx += 1
+        return all_rows
+
     def _sync_stock_docs(
         self,
-        run_id: uuid.UUID | None,
+        run_id: int | None,
         options: SyncOptions,
         summary: SyncRunSummary,
     ) -> None:
@@ -755,21 +953,17 @@ class FruitSysSyncRunner:
         fetched = upserted = skipped = failed = 0
 
         try:
-            raw_headers = unwrap_kendo_rows(
-                self.client.get_json(
-                    list_spec.path,
-                    params={
-                        "tol": lookback_since.isoformat(),
-                        "ig": window_end.isoformat(),
-                    },
-                )
+            raw_headers = self._fetch_all_stock_doc_headers(
+                list_spec,
+                lookback_since=lookback_since,
+                window_end=window_end,
             )
             fetched = len(raw_headers)
 
             parsed_headers: list[StockDocHeaderRecord] = []
             for idx, raw_h in enumerate(raw_headers):
                 try:
-                    parsed_headers.append(parse_stock_doc_header(raw_h))
+                    header = parse_stock_doc_header(raw_h)
                 except ParseError as exc:
                     failed += 1
                     ext_id = str(
@@ -785,6 +979,9 @@ class FruitSysSyncRunner:
                         message=f"STOCK_DOC_HEADER_PARSE_ERROR: {exc}",
                         payload=raw_h,
                     )
+                    continue
+                if header.doc_date >= lookback_since and header.doc_date <= window_end:
+                    parsed_headers.append(header)
 
             existing_map: dict[int, StoredStockDocMeta] = {}
             if self.store is not None:
@@ -797,10 +994,7 @@ class FruitSysSyncRunner:
             summary.stock_docs_delta_ids.extend(h.fs_doc_id for h in changed_headers)
 
             for header in changed_headers:
-                tetel_params = dict(line_spec.default_params)
-                tetel_params["masterfilter"] = header.fs_doc_id
-                raw_lines_payload = self.client.get_json(line_spec.path, params=tetel_params)
-                raw_lines = unwrap_kendo_rows(raw_lines_payload)
+                raw_lines = self._fetch_all_stock_doc_lines(line_spec, doc_id=header.fs_doc_id)
                 fetched += len(raw_lines)
 
                 parsed_lines: list[StockDocLineRecord] = []
@@ -825,7 +1019,7 @@ class FruitSysSyncRunner:
                         continue
 
                     issues = check_stock_doc_line(line)
-                    self._emit_dq_issues(issues, summary, run_id=run_id)
+                    self._emit_dq_issues(issues, summary, run_date=header.doc_date)
                     dq_flag = format_dq_flag(issues)
                     if dq_flag:
                         line = replace(line, dq_flag=dq_flag)
@@ -841,27 +1035,32 @@ class FruitSysSyncRunner:
                         upserted += 1
                     else:
                         skipped += 1
-                    line_stats = self.store.replace_stock_doc_lines(
-                        fs_doc_id=header.fs_doc_id,
-                        lines=parsed_lines,
-                    )
-                    upserted += line_stats.upserted
-                    skipped += line_stats.skipped
+                    # Line-wipe safety: NEVER delete previously valid stock_doc_lines
+                    # when raw_lines were returned but 0 parsed cleanly!
+                    if len(raw_lines) > 0 and len(parsed_lines) == 0:
+                        logger.warning(
+                            "Skipping replace_stock_doc_lines for doc_id=%s: %d raw lines yielded 0 parsed lines",
+                            header.fs_doc_id,
+                            len(raw_lines),
+                        )
+                    else:
+                        line_stats = self.store.replace_stock_doc_lines(
+                            fs_doc_id=header.fs_doc_id,
+                            lines=parsed_lines,
+                        )
+                        upserted += line_stats.upserted
+                        skipped += line_stats.skipped
 
             if not options.dry_run and self.store is not None and run_id is not None:
                 max_doc_id = max((h.fs_doc_id for h in parsed_headers), default=None)
+                max_at = max((h.at for h in parsed_headers), default=None) or datetime(
+                    window_end.year, window_end.month, window_end.day, 23, 59, 0, tzinfo=BUDAPEST_TZ
+                )
                 self.store.upsert_watermark(
                     source=SOURCE_NAME,
                     entity="stock_docs",
-                    watermark=json.dumps(
-                        {
-                            "version": 2,
-                            "last_business_date": window_end.isoformat(),
-                            "max_stock_doc_id": max_doc_id,
-                        },
-                        sort_keys=True,
-                    ),
-                    rows_delta=upserted,
+                    watermark=max_at,
+                    last_id=max_doc_id,
                 )
 
             summary.rows_fetched += fetched
@@ -896,7 +1095,7 @@ class FruitSysSyncRunner:
             )
 
     # ------------------------------------------------------------------
-    # 5. Workdays & Receipts Slice Runner (`etterem x munkanapid`)
+    # 5. Workdays (`irany=0`) & Receipts (`szamlalista20_master.php`, storno=0|1)
     # ------------------------------------------------------------------
     def _compute_restaurant_window(
         self,
@@ -911,7 +1110,7 @@ class FruitSysSyncRunner:
         wm = (
             self.store.get_watermark(
                 source=SOURCE_NAME,
-                entity=f"workdays:etterem:{fs_restaurant_id}",
+                entity=f"workdays:etterem={fs_restaurant_id}",
             )
             if self.store is not None
             else None
@@ -929,42 +1128,22 @@ class FruitSysSyncRunner:
         rid: int,
         window_start: date,
         window_end: date,
-        honapok_cache: dict[int, dict[str, Any]] | None,
     ) -> list[dict[str, Any]]:
-        """Fetch workdays using either confirmed `munkanapvalasztas_munkanapfeltolt.php` +
-        `var honapok` OR a custom GET Kendo override endpoint.
+        """Fetch workdays via live-verified POST `/raktar/munkanapvalasztas_munkanapfeltolt.php`
+        with `irany=0` iterating every `(year, month)` from `window_start` through `window_end`
+        (or custom GET override endpoint).
         """
         assert wd_spec.path is not None
         if wd_spec.http_method.upper() == "POST" and "munkanapvalasztas" in wd_spec.path:
             rows: list[dict[str, Any]] = []
             seen_ids: set[int] = set()
-
-            # 1. Pull initial month from cached `var honapok` (if loaded from szamlalista20.php)
-            cur_ev = window_end.year
-            cur_honap = window_end.month
-            if honapok_cache and rid in honapok_cache:
-                entry = honapok_cache[rid]
-                cur_ev = parse_int(entry.get("ev")) or cur_ev
-                cur_honap = parse_int(entry.get("honap")) or cur_honap
-                for item in entry.get("munkanapok") or []:
-                    if isinstance(item, dict):
-                        wid = parse_int(item.get("munkanapid"))
-                        if wid is not None and wid not in seen_ids:
-                            seen_ids.add(wid)
-                            rows.append(item)
-
-            # 2. Step backward month-by-month via POST munkanapvalasztas_munkanapfeltolt.php until window_start is covered
-            months_stepped = 0
-            while (cur_ev, cur_honap) > (window_start.year, window_start.month) and months_stepped < 36:
-                months_stepped += 1
+            for year, month in iter_year_months(window_start, window_end):
                 resp = self.client.post_form_json(
                     wd_spec.path,
-                    data={"etteid": rid, "irany": 1, "ev": cur_ev, "honap": cur_honap},
+                    data={"etteid": rid, "irany": 0, "ev": year, "honap": month},
                 )
                 if not isinstance(resp, dict):
-                    break
-                cur_ev = parse_int(resp.get("ev")) or cur_ev
-                cur_honap = parse_int(resp.get("honap")) or cur_honap
+                    continue
                 for item in resp.get("munkanapok") or []:
                     if isinstance(item, dict):
                         wid = parse_int(item.get("munkanapid"))
@@ -973,7 +1152,6 @@ class FruitSysSyncRunner:
                             rows.append(item)
             return rows
 
-        # Standard GET override endpoint
         return unwrap_kendo_rows(
             self.client.get_json(
                 wd_spec.path,
@@ -991,13 +1169,14 @@ class FruitSysSyncRunner:
         *,
         rid: int,
         wd: WorkdayRecord,
-    ) -> list[dict[str, Any]]:
-        """Fetch paginated receipts from confirmed `/raktar/szamlalista20_master.php`
-        (handling both storno=0 and storno=1) or a custom override endpoint.
+    ) -> list[tuple[dict[str, Any], bool]]:
+        """Fetch paginated receipts from live-verified `/raktar/szamlalista20_master.php`
+        with `tipus=1, valtas=0, size=500`, fetching BOTH `storno=0` AND `storno=1`.
+        Returns list of `(raw_dict, fetched_as_storno)` tuples.
         """
         assert receipts_spec.path is not None
         if "szamlalista20_master" in receipts_spec.path:
-            all_rows: list[dict[str, Any]] = []
+            all_rows: list[tuple[dict[str, Any], bool]] = []
             opened_str = (
                 wd.opened_at.astimezone(BUDAPEST_TZ).strftime("%Y-%m-%d %H:%M:%S")
                 if wd.opened_at
@@ -1006,15 +1185,18 @@ class FruitSysSyncRunner:
             closed_str = (
                 wd.closed_at.astimezone(BUDAPEST_TZ).strftime("%Y-%m-%d %H:%M:%S")
                 if wd.closed_at
-                else f"{wd.business_date.isoformat()} 23:59:59"
+                else datetime.now(BUDAPEST_TZ).strftime("%Y-%m-%d %H:%M:%S")
             )
-            page_size = int(receipts_spec.default_params.get("size", 50))
+            page_size = max(1, int(receipts_spec.default_params.get("size", 500)))
             for storno_flag in (0, 1):
                 page_idx = 1
+                collected_for_flag = 0
                 while page_idx <= 200:
                     params = dict(receipts_spec.default_params)
                     params.update(
                         {
+                            "tipus": int(receipts_spec.default_params.get("tipus", 1)),
+                            "valtas": int(receipts_spec.default_params.get("valtas", 0)),
                             "etterem": rid,
                             "idoszak": f"-1,{wd.fs_workday_id}",
                             "munkakezd": opened_str,
@@ -1027,33 +1209,35 @@ class FruitSysSyncRunner:
                     payload = self.client.get_json(receipts_spec.path, params=params)
                     batch = unwrap_kendo_rows(payload)
                     for r in batch:
-                        if "storno" not in r and storno_flag == 1:
-                            r = {**r, "storno": 1}
-                        all_rows.append(r)
+                        all_rows.append((r, storno_flag == 1))
+                    collected_for_flag += len(batch)
                     total = parse_int(payload.get("total")) if isinstance(payload, dict) else None
-                    if not batch or len(batch) < page_size:
+                    if not batch:
                         break
-                    if total is not None and page_idx * page_size >= total:
+                    if total is not None and collected_for_flag >= total:
+                        break
+                    if total is None and len(batch) < page_size:
                         break
                     page_idx += 1
             return all_rows
 
-        return unwrap_kendo_rows(
+        rows = unwrap_kendo_rows(
             self.client.get_json(
                 receipts_spec.path,
                 params={"etterem": rid, "munkanapid": wd.fs_workday_id},
             )
         )
+        return [(r, False) for r in rows]
 
     def _sync_workday_slices(
         self,
-        run_id: uuid.UUID | None,
+        run_id: int | None,
         options: SyncOptions,
         summary: SyncRunSummary,
     ) -> None:
         wd_spec = self.registry.get("workdays")
         if not wd_spec.is_configured or not wd_spec.path:
-            logger.info("Pending endpoint `workdays` not yet configured; skipping slice runner.")
+            logger.info("Endpoint `workdays` not configured; skipping slice runner.")
             return
 
         receipts_spec = self.registry.get("receipts")
@@ -1083,18 +1267,8 @@ class FruitSysSyncRunner:
             else self.settings.restaurant_ids
         )
 
-        honapok_cache: dict[int, dict[str, Any]] | None = None
-        if wd_spec.http_method.upper() == "POST" and "munkanapvalasztas" in wd_spec.path:
-            page_path = str(wd_spec.default_params.get("page_path") or "/raktar/szamlalista20.php")
-            try:
-                html = self.client.get_html(page_path)
-                honapok_cache = extract_honapok_workdays(html)
-            except Exception as exc:
-                logger.warning("Could not load embedded var honapok from %s: %s", page_path, exc)
-                honapok_cache = {}
-
         for rid in restaurant_ids:
-            scope_key = f"etterem:{rid}"
+            scope_key = f"etterem={rid}"
             step_id = self._start_step(run_id, f"slices:{scope_key}")
             fetched = upserted = skipped = failed = 0
             window_start, window_end = self._compute_restaurant_window(
@@ -1107,7 +1281,6 @@ class FruitSysSyncRunner:
                     rid=rid,
                     window_start=window_start,
                     window_end=window_end,
-                    honapok_cache=honapok_cache,
                 )
                 fetched += len(raw_wds)
 
@@ -1138,22 +1311,11 @@ class FruitSysSyncRunner:
                     upserted += wd_stats.upserted
                     skipped += wd_stats.skipped
 
-                existing_wm = (
-                    self.store.get_watermark(source=SOURCE_NAME, entity=f"workdays:{scope_key}")
-                    if self.store is not None
-                    else None
-                )
-                per_term_max_sz = dict(existing_wm.per_terminal_max_szamlakid) if existing_wm else {}
-                per_term_max_wd: dict[str, int] = {}
-                if existing_wm and existing_wm.parsed_payload():
-                    raw_wd_map = existing_wm.parsed_payload().get("per_terminal_max_munkanapid") or {}  # type: ignore[union-attr]
-                    per_term_max_wd = {str(k): int(v) for k, v in raw_wd_map.items() if v is not None}
-
-                latest_closed_date: date | None = None
+                latest_closed_at: datetime | None = None
                 latest_closed_wd_id: int | None = None
-                open_wd_ids: list[int] = []
-                latest_datum_seen: datetime | None = None
-                latest_by_datum_sz_id: int | None = None
+                latest_receipt_dt: datetime | None = None
+                latest_receipt_id: int | None = None
+                per_prefix_receipt: dict[str, tuple[datetime | None, int]] = {}
 
                 for wd in workdays:
                     has_ext_pos = self.settings.has_external_pos(
@@ -1163,7 +1325,6 @@ class FruitSysSyncRunner:
                     )
 
                     if not wd.is_closed:
-                        open_wd_ids.append(wd.fs_workday_id)
                         summary.unclosed_workdays.append(wd)
                         if options.retry_unclosed or wd.business_date < options.run_date:
                             self.alerts.emit_unclosed_workday(
@@ -1175,12 +1336,11 @@ class FruitSysSyncRunner:
                             )
                         continue
 
-                    wd_prefix = terminal_prefix_of(wd.fs_workday_id)
-                    if wd.fs_workday_id > per_term_max_wd.get(wd_prefix, 0):
-                        per_term_max_wd[wd_prefix] = wd.fs_workday_id
-
-                    if latest_closed_date is None or wd.business_date >= latest_closed_date:
-                        latest_closed_date = wd.business_date
+                    wd_closed_ts = wd.closed_at or wd.opened_at or datetime(
+                        wd.business_date.year, wd.business_date.month, wd.business_date.day, 23, 59, 0, tzinfo=BUDAPEST_TZ
+                    )
+                    if latest_closed_at is None or wd_closed_ts >= latest_closed_at:
+                        latest_closed_at = wd_closed_ts
                         latest_closed_wd_id = wd.fs_workday_id
 
                     slice_params = {"etterem": rid, "munkanapid": wd.fs_workday_id}
@@ -1192,7 +1352,7 @@ class FruitSysSyncRunner:
                             receipts_spec, rid=rid, wd=wd
                         )
                         fetched += len(raw_receipts)
-                        for r_idx, raw_r in enumerate(raw_receipts):
+                        for r_idx, (raw_r, fetched_as_storno) in enumerate(raw_receipts):
                             try:
                                 receipt = parse_receipt(
                                     raw_r,
@@ -1200,6 +1360,7 @@ class FruitSysSyncRunner:
                                     fs_workday_id=wd.fs_workday_id,
                                     business_date=wd.business_date,
                                     default_warehouse_id=wd.fs_warehouse_id,
+                                    default_storno=fetched_as_storno,
                                 )
                             except ParseError as exc:
                                 failed += 1
@@ -1213,14 +1374,21 @@ class FruitSysSyncRunner:
                                 continue
 
                             receipt_count += 1
-                            r_prefix = terminal_prefix_of(receipt.fs_receipt_id)
-                            if receipt.fs_receipt_id > per_term_max_sz.get(r_prefix, 0):
-                                per_term_max_sz[r_prefix] = receipt.fs_receipt_id
-                            if receipt.datum is not None and (
-                                latest_datum_seen is None or receipt.datum > latest_datum_seen
+                            r_dt_tz = (
+                                receipt.datum.replace(tzinfo=BUDAPEST_TZ)
+                                if receipt.datum is not None
+                                else wd_closed_ts
+                            )
+                            pref = terminal_prefix_of(receipt.fs_receipt_id)
+                            prev_pref = per_prefix_receipt.get(pref)
+                            if prev_pref is None or receipt.fs_receipt_id > prev_pref[1]:
+                                per_prefix_receipt[pref] = (r_dt_tz, receipt.fs_receipt_id)
+                            if latest_receipt_dt is None or (r_dt_tz, receipt.fs_receipt_id) > (
+                                latest_receipt_dt,
+                                latest_receipt_id or 0,
                             ):
-                                latest_datum_seen = receipt.datum
-                                latest_by_datum_sz_id = receipt.fs_receipt_id
+                                latest_receipt_dt = r_dt_tz
+                                latest_receipt_id = receipt.fs_receipt_id
 
                             if receipt.gross_total is not None and not receipt.is_storno:
                                 receipt_gross_sum += receipt.gross_total
@@ -1292,15 +1460,17 @@ class FruitSysSyncRunner:
                         )
                         if dev_issue is not None:
                             summary.dq_issues.append(dev_issue)
-                            if run_id is not None and self.store is not None:
+                            if self.store is not None:
                                 self.store.record_dq_flag(
-                                    run_id=run_id,
                                     severity="P2" if has_ext_pos else dev_issue.severity,
-                                    entity="receipts",
-                                    ref=dev_issue.external_id,
+                                    kind=dev_issue.code,
+                                    entity_type="receipt",
+                                    entity_ref=dev_issue.external_id,
                                     warehouse_id=wd.fs_warehouse_id,
-                                    code=dev_issue.code,
-                                    detail=dev_issue.message,
+                                    restaurant_id=rid,
+                                    business_date=wd.business_date,
+                                    label=dev_issue.message[:200],
+                                    detail=dev_issue.details,
                                 )
                             self.alerts.emit_receipt_total_deviation(
                                 message=dev_issue.message,
@@ -1340,15 +1510,17 @@ class FruitSysSyncRunner:
                                 )
                                 if var_issue is not None:
                                     summary.dq_issues.append(var_issue)
-                                    if run_id is not None and self.store is not None:
+                                    if self.store is not None:
                                         self.store.record_dq_flag(
-                                            run_id=run_id,
                                             severity="P2" if row_ext_pos else var_issue.severity,
-                                            entity="snapshots",
-                                            ref=var_issue.external_id,
+                                            kind=var_issue.code,
+                                            entity_type="stock_level",
+                                            entity_ref=var_issue.external_id,
                                             warehouse_id=wh_id,
-                                            code=var_issue.code,
-                                            detail=var_issue.message,
+                                            restaurant_id=rid,
+                                            business_date=wd.business_date,
+                                            label=var_issue.message[:200],
+                                            detail=var_issue.details,
                                         )
                                     self.alerts.emit_consumption_variance(
                                         message=var_issue.message,
@@ -1381,33 +1553,28 @@ class FruitSysSyncRunner:
                             else:
                                 skipped += len(raw_extra)
 
-                if (
-                    not options.dry_run
-                    and self.store is not None
-                    and run_id is not None
-                    and latest_closed_date is not None
-                ):
-                    wm_payload = json.dumps(
-                        {
-                            "version": 2,
-                            "restaurant_id": rid,
-                            "last_closed_business_date": latest_closed_date.isoformat(),
-                            "last_closed_munkanapid": latest_closed_wd_id,
-                            "open_munkanapids": sorted(set(open_wd_ids), reverse=True),
-                            "max_datum": latest_datum_seen.isoformat() if latest_datum_seen else None,
-                            "latest_by_datum_szamlakid": latest_by_datum_sz_id,
-                            "per_terminal_max_szamlakid": per_term_max_sz,
-                            "per_terminal_max_munkanapid": per_term_max_wd,
-                        },
-                        ensure_ascii=False,
-                        sort_keys=True,
-                    )
-                    self.store.upsert_watermark(
-                        source=SOURCE_NAME,
-                        entity=f"workdays:{scope_key}",
-                        watermark=wm_payload,
-                        rows_delta=upserted,
-                    )
+                if not options.dry_run and self.store is not None and run_id is not None:
+                    if latest_closed_at is not None:
+                        self.store.upsert_watermark(
+                            source=SOURCE_NAME,
+                            entity=f"workdays:etterem={rid}",
+                            watermark=latest_closed_at,
+                            last_id=latest_closed_wd_id,
+                        )
+                    if latest_receipt_dt is not None and latest_receipt_id is not None:
+                        self.store.upsert_watermark(
+                            source=SOURCE_NAME,
+                            entity=f"receipts:etterem={rid}",
+                            watermark=latest_receipt_dt,
+                            last_id=latest_receipt_id,
+                        )
+                    for pref, (p_dt, p_max_id) in per_prefix_receipt.items():
+                        self.store.upsert_watermark(
+                            source=SOURCE_NAME,
+                            entity=f"receipts:etterem={rid}:prefix={pref}",
+                            watermark=p_dt,
+                            last_id=p_max_id,
+                        )
 
                 summary.rows_fetched += fetched
                 summary.rows_upserted += upserted

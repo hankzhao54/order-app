@@ -10,7 +10,7 @@ Group=fruitsys
 WorkingDirectory=/opt/order-app/etl/fruitsys
 Environment=TZ=Europe/Budapest
 Environment=PYTHONUNBUFFERED=1
-EnvironmentFile=/etc/fruitsys-etl/.env
+EnvironmentFile=/opt/order-app/etl/fruitsys/.env
 ExecStart=/opt/order-app/etl/fruitsys/.venv/bin/python -m fruitsys_etl sync --retry-unclosed
 MemoryMax=256M
 TimeoutStartSec=900

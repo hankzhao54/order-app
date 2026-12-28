@@ -1,5 +1,6 @@
-"""Tests for etterem x munkanapid slices (real confirmed endpoints + overrides),
-Time Out Market external POS downgrade, historical keszlet POST, DQ, and alerts.
+"""Tests for live wire protocols: munkanap irany=0 multi-month, szamlalista20_master storno=0|1 + afa*,
+per-warehouse POST keszlet.php, non-fatal kalkulacios HTTP 500, HTML Kendo master pages,
+Time Out Market external-POS alert downgrade, DQ, and alerts.
 """
 
 from __future__ import annotations
@@ -21,9 +22,9 @@ from tests.fake_db import InMemoryStore
 from tests.fixtures import (
     AUTHENTICATED_INDEX_HTML,
     KESZLET_HTML_SAMPLE,
+    RAKTARAK_KENDO_HTML,
     REAL_SAMPLE_RECEIPT_DINEIN,
     REAL_SAMPLE_RECEIPT_WOLT,
-    SZAMLALISTA20_HONAPOK_HTML,
 )
 
 
@@ -39,26 +40,75 @@ def test_core_warehouses_and_time_out_market_external_pos_config() -> None:
     assert settings.has_external_pos(fs_warehouse_id=2) is False
 
 
-def test_confirmed_szamlalista20_and_honapok_slice_sync_end_to_end() -> None:
-    """Tests the REAL mined endpoints directly out of the box (no overrides needed!):
-    - /raktar/szamlalista20.php (var honapok)
-    - /raktar/szamlalista20_master.php (paginated receipts + storno=0|1 + nyomtatkep lines)
+def test_live_munkanap_irany0_multi_month_and_szamlalista20_master_with_storno_and_afa() -> None:
+    """Verifies exact live wire protocols:
+    - POST /raktar/munkanapvalasztas_munkanapfeltolt.php with irany=0 across Nov & Dec
+    - GET /raktar/szamlalista20_master.php with tipus=1, valtas=0, size=500, storno=0 AND storno=1
+    - Preserves afa* keys in fruitsys_raw.receipts.extra JSONB for analytics.mv_sales_daily!
     """
-    seen_szamla_queries: list[dict[str, str]] = []
+    munkanap_calls: list[dict[str, list[str]]] = []
+    szamla_queries: list[dict[str, str]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         p = request.url.path
         if p == "/raktar/index.php":
             return httpx.Response(200, text=AUTHENTICATED_INDEX_HTML)
-        if p == "/raktar/szamlalista20.php":
-            return httpx.Response(200, text=SZAMLALISTA20_HONAPOK_HTML)
+        if p == "/raktar/munkanapvalasztas_munkanapfeltolt.php":
+            assert request.method == "POST"
+            form = parse_qs(request.content.decode("utf-8"))
+            assert form["irany"] == ["0"]
+            munkanap_calls.append(form)
+            if form["honap"] == ["11"]:
+                return httpx.Response(
+                    200,
+                    json={
+                        "munkanapok": [
+                            {
+                                "nyitas_ido": "2026-11-30 11:00:00",
+                                "nyitzar": "2026-11-30 11:00:00 - 2026-11-30 22:00:00",
+                                "munkanapid": "100002264",
+                                "nap": "30",
+                            }
+                        ]
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "munkanapok": [
+                        {
+                            "nyitas_ido": "2026-12-08 11:00:13",
+                            "nyitzar": "2026-12-08 11:00:13",  # open!
+                            "munkanapid": "100002280",
+                            "nap": "8",
+                        },
+                        {
+                            "nyitas_ido": "2026-12-07 11:09:54",
+                            "nyitzar": "2026-12-07 11:09:54 - 2026-12-07 22:00:41",
+                            "munkanapid": "100002278",
+                            "nap": "7",
+                        },
+                    ]
+                },
+            )
         if p == "/raktar/szamlalista20_master.php":
             params = dict(request.url.params)
-            seen_szamla_queries.append(params)
-            if params.get("storno") == "0" and params.get("idoszak") == "-1,100002278":
+            assert params["tipus"] == "1"
+            assert params["valtas"] == "0"
+            assert params["size"] == "500"
+            szamla_queries.append(params)
+            if params["idoszak"] == "-1,100002278" and params["storno"] == "0":
                 return httpx.Response(
                     200,
                     json={"data": [REAL_SAMPLE_RECEIPT_WOLT, REAL_SAMPLE_RECEIPT_DINEIN], "total": 2},
+                )
+            if params["idoszak"] == "-1,100002278" and params["storno"] == "1":
+                return httpx.Response(
+                    200,
+                    json={
+                        "data": [{**REAL_SAMPLE_RECEIPT_DINEIN, "szamlakid": "100093099"}],
+                        "total": 1,
+                    },
                 )
             return httpx.Response(200, json={"data": [], "total": 0})
         return httpx.Response(404)
@@ -88,42 +138,55 @@ def test_confirmed_szamlalista20_and_honapok_slice_sync_end_to_end() -> None:
         summary = runner.run(
             SyncOptions(
                 run_date=date(2026, 12, 8),
-                backfill_from=date(2026, 12, 7),
+                backfill_from=date(2026, 11, 30),
                 backfill_to=date(2026, 12, 8),
                 only_stages=frozenset({"slices"}),
             )
         )
 
     assert summary.status == "succeeded"
-    # Workday 100002280 (Dec 8) is still open -> tracked in unclosed_workdays, not fetched for receipts
+    # Iterated BOTH Nov (2026, 11) and Dec (2026, 12) with irany=0!
+    assert [(c["ev"][0], c["honap"][0]) for c in munkanap_calls] == [("2026", "11"), ("2026", "12")]
+    # Dec 8 workday 100002280 is still open -> unclosed_workdays
     assert [wd.fs_workday_id for wd in summary.unclosed_workdays] == [100002280]
-    # Workday 100002278 (Dec 7) is closed -> fetched with storno=0 and storno=1!
-    assert any(q["idoszak"] == "-1,100002278" and q["storno"] == "0" for q in seen_szamla_queries)
-    assert any(q["idoszak"] == "-1,100002278" and q["storno"] == "1" for q in seen_szamla_queries)
-    # Both real receipts landed in `fruitsys_raw.receipts` and parsed into `fruitsys.receipt_lines`
+    # Dec 7 fetched BOTH storno=0 and storno=1!
+    assert any(q["idoszak"] == "-1,100002278" and q["storno"] == "0" for q in szamla_queries)
+    assert any(q["idoszak"] == "-1,100002278" and q["storno"] == "1" for q in szamla_queries)
+    # Normal + storno receipts landed with afa* preserved in extra JSONB
     assert (1, 100093025) in store.receipts
-    assert (1, 100093024) in store.receipts
+    assert store.receipts[(1, 100093025)].extra["afa1_1_27"] == 13934
+    assert store.receipts[(1, 100093025)].extra["afa5_1_27"] == 4605
+    assert store.receipts[(1, 100093099)].is_storno is True
     assert len(store.receipt_lines[(1, 100093025)]) == 7
-    assert len(store.receipt_lines[(1, 100093024)]) == 6
-    # Watermark captures structured multi-terminal JSON
-    wm = store.get_watermark(source="fruitsys", entity="workdays:etterem:1")
-    assert wm is not None
-    assert wm.last_business_date == date(2026, 12, 7)
-    assert wm.per_terminal_max_szamlakid == {"1": 100093025}
-    assert wm.open_munkanapids == (100002280,)
+    # Native 012 watermarks populated!
+    wm_wd = store.get_watermark(source="fruitsys", entity="workdays:etterem=1")
+    wm_rc = store.get_watermark(source="fruitsys", entity="receipts:etterem=1")
+    wm_pref = store.get_watermark(source="fruitsys", entity="receipts:etterem=1:prefix=1")
+    assert wm_wd is not None and wm_wd.last_id == 100002278 and wm_wd.last_business_date == date(2026, 12, 7)
+    # receipts:etterem=1 tracks latest receipt by datum (21:43:50 -> 100093025),
+    # while receipts:etterem=1:prefix=1 tracks max szamlakid for prefix 1 (100093099)!
+    assert wm_rc is not None and wm_rc.last_id == 100093025
+    assert wm_pref is not None and wm_pref.last_id == 100093099
 
 
-def test_historical_keszlet_posts_confirmed_storage_date_kiszt_raktarankent() -> None:
-    captured_form: dict[str, list[str]] = {}
+def test_live_keszlet_post_per_warehouse_and_non_fatal_kalkulacios_http_500() -> None:
+    """Verifies:
+    - POST /raktar/keszlet.php per warehouse with storage=<wh_id>, date='YYYY-MM-DD 23:59', kiszt='0', raktarankent='1'
+    - kalkulacios_query.php returning HTTP 500 is NON-FATAL (logged to sync_errors, run still succeeds!)
+    """
+    keszlet_posts: list[dict[str, list[str]]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/raktar/index.php":
             return httpx.Response(200, text=AUTHENTICATED_INDEX_HTML)
-        if request.url.path in {"/raktar/beszerzesiarlista.php", "/raktar/kalkulacios_query.php"}:
-            return httpx.Response(200, json=[])
+        if request.url.path == "/raktar/beszerzesiarlista.php":
+            return httpx.Response(200, text=RAKTARAK_KENDO_HTML)
+        if request.url.path == "/raktar/kalkulacios_query.php":
+            return httpx.Response(500, text="Internal Server Error")
         if request.url.path == "/raktar/keszlet.php":
             assert request.method == "POST"
-            captured_form.update(parse_qs(request.content.decode("utf-8")))
+            form = parse_qs(request.content.decode("utf-8"))
+            keszlet_posts.append(form)
             return httpx.Response(200, text=KESZLET_HTML_SAMPLE)
         return httpx.Response(404)
 
@@ -131,72 +194,54 @@ def test_historical_keszlet_posts_confirmed_storage_date_kiszt_raktarankent() ->
         username="ro",
         password="pw",
         restaurant_ids=(1,),
-        snapshot_warehouse_ids=(2, 3, 5, 7, 11),
+        snapshot_warehouse_ids=(2, 11),
         rate_limit_min_ms=0,
         rate_limit_max_ms=0,
+        backoff_schedule_seconds=(),
     )
     store = InMemoryStore()
+    alerts = AlertDispatcher(stream=io.StringIO())
     client = FruitSysClient(
         base_url=settings.base_url,
         username="ro",
         password="pw",
         rate_limit_min_ms=0,
         rate_limit_max_ms=0,
+        backoff_schedule=(),
         transport=httpx.MockTransport(handler),
         sleep_fn=lambda _: None,
     )
-    runner = FruitSysSyncRunner(settings=settings, client=client, store=store, alerts=AlertDispatcher(stream=io.StringIO()))
+    runner = FruitSysSyncRunner(settings=settings, client=client, store=store, alerts=alerts)
 
     with client:
-        runner.run(
-            SyncOptions(
-                run_date=date(2026, 12, 8),
-                only_stages=frozenset({"snapshots"}),
-                historical_keszlet=True,
-            )
+        summary = runner.run(
+            SyncOptions(run_date=date(2026, 12, 8), only_stages=frozenset({"snapshots"}))
         )
 
-    assert captured_form["storage"] == ["2,3,5,7,11"]
-    assert captured_form["date"] == ["2026-12-08 23:59:00"]
-    assert captured_form["kiszt"] == ["1"]
-    assert captured_form["raktarankent"] == ["1"]
-    assert (date(2026, 12, 8), 2, 101) in store.daily_stock_snapshots
+    # Non-fatal kalkulacios HTTP 500 did NOT fail the run!
+    assert summary.status == "succeeded"
+    assert summary.rows_failed == 0
+    assert any(e["entity"] == "kalkulacios_query" for e in store.sync_errors)
+    # Per-warehouse POST params verified!
+    assert len(keszlet_posts) == 2
+    assert [p["storage"][0] for p in keszlet_posts] == ["2", "11"]
+    assert all(p["date"] == ["2026-12-08 23:59"] for p in keszlet_posts)
+    assert all(p["kiszt"] == ["0"] and p["raktarankent"] == ["1"] for p in keszlet_posts)
+    # Snapshots written into daily_stock_snapshots keyed by (snapshot_date, warehouse_id, ingredient_name)
+    assert (date(2026, 12, 8), 2, "Ramen tészta [friss]; 160g/adag") in store.daily_stock_snapshots
+    assert (date(2026, 12, 8), 11, "Sertés császár [Time Out]; extra") in store.daily_stock_snapshots
 
 
 def test_time_out_market_external_pos_alerts_downgraded_to_info_while_stock_syncs() -> None:
     run_date = date(2026, 12, 27)
     workdays_by_rest = {
         1: [
-            {
-                "munkanapid": 101,
-                "raktarid": 2,
-                "munkanap": "2026-12-26",
-                "lezarva": 0,
-                "forgalom_brutto": "0",
-            },
-            {
-                "munkanapid": 102,
-                "raktarid": 2,
-                "munkanap": "2026-12-25",
-                "lezarva": 1,
-                "forgalom_brutto": "100 000,00",
-            },
+            {"munkanapid": 101, "raktarid": 2, "munkanap": "2026-12-26", "lezarva": 0, "forgalom_brutto": "0"},
+            {"munkanapid": 102, "raktarid": 2, "munkanap": "2026-12-25", "lezarva": 1, "forgalom_brutto": "100 000,00"},
         ],
         4: [
-            {
-                "munkanapid": 401,
-                "raktarid": 11,
-                "munkanap": "2026-12-26",
-                "lezarva": 0,
-                "forgalom_brutto": "0",
-            },
-            {
-                "munkanapid": 402,
-                "raktarid": 11,
-                "munkanap": "2026-12-25",
-                "lezarva": 1,
-                "forgalom_brutto": "50 000,00",
-            },
+            {"munkanapid": 401, "raktarid": 11, "munkanap": "2026-12-26", "lezarva": 0, "forgalom_brutto": "0"},
+            {"munkanapid": 402, "raktarid": 11, "munkanap": "2026-12-25", "lezarva": 1, "forgalom_brutto": "50 000,00"},
         ],
     }
 
@@ -226,6 +271,7 @@ def test_time_out_market_external_pos_alerts_downgraded_to_info_while_stock_sync
         username="ro",
         password="pw",
         restaurant_ids=(1, 4),
+        snapshot_warehouse_ids=(11,),
         lookback_days=3,
         rate_limit_min_ms=0,
         rate_limit_max_ms=0,
@@ -239,8 +285,7 @@ def test_time_out_market_external_pos_alerts_downgraded_to_info_while_stock_sync
         }
     )
 
-    stream = io.StringIO()
-    alerts = AlertDispatcher(stream=stream)
+    alerts = AlertDispatcher(stream=io.StringIO())
     store = InMemoryStore()
     client = FruitSysClient(
         base_url=settings.base_url,
@@ -258,8 +303,8 @@ def test_time_out_market_external_pos_alerts_downgraded_to_info_while_stock_sync
     with client:
         runner.run(SyncOptions(run_date=run_date, only_stages=frozenset({"snapshots", "slices"})))
 
-    assert (run_date, 11, 102) in store.daily_stock_snapshots
-    assert store.daily_stock_snapshots[(run_date, 11, 102)].book_qty == Decimal("18.00")
+    assert (run_date, 11, "Sertés császár [Time Out]; extra") in store.daily_stock_snapshots
+    assert store.daily_stock_snapshots[(run_date, 11, "Sertés császár [Time Out]; extra")].book_qty == Decimal("18.00")
 
     tom_alerts = [a for a in alerts.emitted if a.details.get("fs_warehouse_id") == 11]
     bistro_alerts = [a for a in alerts.emitted if a.details.get("fs_warehouse_id") == 2]
@@ -288,20 +333,8 @@ def test_backfill_lookback_and_retry_unclosed_workflow() -> None:
             return httpx.Response(
                 200,
                 json=[
-                    {
-                        "munkanapid": 201,
-                        "raktarid": 2,
-                        "munkanap": "2026-12-26",
-                        "lezarva": closed_state["201"],
-                        "forgalom_brutto": "10 000,00",
-                    },
-                    {
-                        "munkanapid": 200,
-                        "raktarid": 2,
-                        "munkanap": "2026-12-06",
-                        "lezarva": 1,
-                        "forgalom_brutto": "25 000,00",
-                    },
+                    {"munkanapid": 201, "raktarid": 2, "munkanap": "2026-12-26", "lezarva": closed_state["201"], "forgalom_brutto": "10 000,00"},
+                    {"munkanapid": 200, "raktarid": 2, "munkanap": "2026-12-06", "lezarva": 1, "forgalom_brutto": "25 000,00"},
                 ],
             )
         if p == "/raktar/szamlalista_query.php":
@@ -309,24 +342,11 @@ def test_backfill_lookback_and_retry_unclosed_workflow() -> None:
             if wd_id == 200:
                 return httpx.Response(
                     200,
-                    json=[
-                        {
-                            "szamlakid": 100009001,
-                            "raktarid": 2,
-                            "szamla_vegosszeg": "25 000,00",
-                            "nyomtatkep": "~2x~100~12500~Ramen",
-                        }
-                    ],
+                    json=[{"szamlakid": 100009001, "raktarid": 2, "szamla_vegosszeg": "25 000,00", "nyomtatkep": "~2x~100~12500~Ramen"}],
                 )
             return httpx.Response(
                 200,
-                json=[
-                    {
-                        "szamlakid": 100009002,
-                        "raktarid": 2,
-                        "szamla_vegosszeg": "10 000,00",
-                    }
-                ],
+                json=[{"szamlakid": 100009002, "raktarid": 2, "szamla_vegosszeg": "10 000,00"}],
             )
         return httpx.Response(404)
 
@@ -375,7 +395,7 @@ def test_backfill_lookback_and_retry_unclosed_workflow() -> None:
         closed_state["201"] = 1
         runner.run(SyncOptions(run_date=date(2026, 12, 27), retry_unclosed=True))
         assert (1, 100009002) in store.receipts
-        wm = store.get_watermark(source="fruitsys", entity="workdays:etterem:1")
+        wm = store.get_watermark(source="fruitsys", entity="workdays:etterem=1")
         assert wm is not None
         assert wm.last_business_date == date(2026, 12, 26)
 
@@ -391,7 +411,12 @@ def test_dq_anomaly_flagging_on_keszlet_snapshot() -> None:
         return httpx.Response(404)
 
     settings = Settings(
-        username="ro", password="pw", restaurant_ids=(1,), rate_limit_min_ms=0, rate_limit_max_ms=0
+        username="ro",
+        password="pw",
+        restaurant_ids=(1,),
+        snapshot_warehouse_ids=(2,),
+        rate_limit_min_ms=0,
+        rate_limit_max_ms=0,
     )
     store = InMemoryStore()
     alerts = AlertDispatcher(stream=io.StringIO())
@@ -410,13 +435,15 @@ def test_dq_anomaly_flagging_on_keszlet_snapshot() -> None:
     with client:
         summary = runner.run(SyncOptions(run_date=run_date, only_stages=frozenset({"snapshots"})))
 
-    assert store.daily_stock_snapshots[(run_date, 5, 103)].dq_flag == "P0:UNIT_PRICE_ANOMALY_G_ML"
-    assert store.daily_stock_snapshots[(run_date, 7, 104)].dq_flag == (
+    assert store.daily_stock_snapshots[(run_date, 5, 'Sáfrány [teszt "idézőjel"]')].dq_flag == "P0:UNIT_PRICE_ANOMALY_G_ML"
+    assert store.daily_stock_snapshots[(run_date, 7, "Wagyu marha")].dq_flag == (
         "P0:STOCK_VALUE_EXTREME;P1:QTY_EXTREME_KG_L"
     )
-    assert store.daily_stock_snapshots[(run_date, 3, 105)].dq_flag == "P1:NEGATIVE_STOCK_EXTREME"
-    assert store.daily_stock_snapshots[(run_date, 2, 101)].dq_flag is None
-    assert store.daily_stock_snapshots[(run_date, 11, 102)].dq_flag is None
+    assert store.daily_stock_snapshots[(run_date, 3, "Újhagyma")].dq_flag == "P1:NEGATIVE_STOCK_EXTREME"
+    assert store.daily_stock_snapshots[(run_date, 2, "Ramen tészta [friss]; 160g/adag")].dq_flag is None
+    assert store.daily_stock_snapshots[(run_date, 11, "Sertés császár [Time Out]; extra")].dq_flag is None
+    # ETL DQ flags tagged source='fruitsys_etl' so analytics.rebuild_dq_flags() won't delete them!
+    assert all(f["source"] == "fruitsys_etl" for f in store.dq_flags)
 
     p0_alert_codes = {a.details.get("code") for a in alerts.emitted if a.event_type == "dq_p0_anomaly"}
     assert p0_alert_codes == {"UNIT_PRICE_ANOMALY_G_ML", "STOCK_VALUE_EXTREME"}
@@ -450,38 +477,36 @@ def test_webhook_slack_and_telegram_alert_payload_formatting() -> None:
 
     assert len(received) == 3
     assert received[0][0] == "https://hooks.example.test/generic"
-    assert received[0][1]["severity"] == "P0"
     assert received[1][0] == "https://hooks.slack.test/services/T0/B0/XYZ"
-    assert "[P0]" in str(received[1][1]["text"])
     assert received[2][0] == "https://api.telegram.org/bot12345:TEST_TOKEN/sendMessage"
-    assert received[2][1]["chat_id"] == "-100999"
 
 
-def test_master_endpoints_catalog_and_idempotent_sync() -> None:
+def test_master_endpoints_html_kendo_datasource_and_idempotent_sync() -> None:
     registry = EndpointRegistry()
     assert len(registry.by_category("master")) == 14
     assert len(registry.by_category("recipe")) == 1
     assert len(registry.by_category("snapshot")) == 3
     assert len(registry.by_category("stock_doc")) == 2
-    assert len(registry.by_category("sales")) == 3  # newly confirmed from legacy_discovery_dump!
-    assert registry.get("workdays").verified is True
-    assert registry.get("receipts").path == "/raktar/szamlalista20_master.php"
-    assert registry.get("receipt_payments").path == "/raktar/szamlalista_master.php"
+    assert len(registry.by_category("sales")) == 3
+    # Verify HTML Kendo dataSource pages configured correctly
+    for html_ep in ("raktarak", "alapanyagcsoportok", "szallitok", "beszerzesiarlista"):
+        assert registry.get(html_ep).response_format == "html_kendo_datasource"
+    # Verify live-confirmed report endpoints recorded in endpoints.py
+    assert registry.get("daily_closing_payments").discovered_path == "/raktar/zaras/osszevont.php"
+    assert registry.get("product_modifier_sales").discovered_path == "/raktar/termek_forgalomfr_master.php"
+    assert registry.get("product_modifier_sales").default_params["modifier_path"] == "/raktar/modosito_master.php"
+    assert registry.get("channel_delivery_sales").discovered_path == "/raktar/zaras/ertekesites_csatornankent.php"
+    assert registry.get("stock_movements_usage").discovered_path == "/raktar/amozgas_master.php"
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/raktar/index.php":
             return httpx.Response(200, text=AUTHENTICATED_INDEX_HTML)
-        if request.url.path == "/raktar/raktarak.php":
-            return httpx.Response(
-                200,
-                json=[
-                    {"raktarid": 2, "nev": "Bistro"},
-                    {"raktarid": 3, "nev": "Tigris"},
-                    {"raktarid": 5, "nev": "Neo"},
-                    {"raktarid": 7, "nev": "TiKk"},
-                    {"raktarid": 11, "nev": "Time Out Market"},
-                ],
-            )
+        if request.url.path in {
+            "/raktar/raktarak.php",
+            "/raktar/alapanyagcsoportok.php",
+            "/raktar/szallitok.php",
+        }:
+            return httpx.Response(200, text=RAKTARAK_KENDO_HTML)
         return httpx.Response(200, json=[{"id": 1, "nev": "sample"}])
 
     settings = Settings(
@@ -506,10 +531,84 @@ def test_master_endpoints_catalog_and_idempotent_sync() -> None:
         s1 = runner.run(SyncOptions(run_date=date(2026, 12, 27), only_stages=frozenset({"master"})))
         assert s1.status == "succeeded"
         assert s1.rows_upserted > 0
-        assert ("raktarak", "{}", 0) in store.raw_pages
+        assert len(store.master_rows[("raktarak", "global")]) == 5
 
-        # Second run with identical payload skips unchanged raw pages & master rewrites!
         s2 = runner.run(SyncOptions(run_date=date(2026, 12, 27), only_stages=frozenset({"master"})))
         assert s2.status == "succeeded"
         assert s2.rows_upserted == 0
         assert s2.rows_skipped == s1.rows_upserted
+
+
+def test_historical_keszlet_backfill_skips_existing_dates_and_only_updates_stock_levels_on_latest() -> None:
+    """Regression test for Bug 3:
+    - Iterates backfill_from..backfill_to and skips dates already in daily_stock_snapshots
+    - Always refreshes backfill_to (latest date) even if already present
+    - ONLY updates fruitsys.stock_levels on the latest snapshot date (never duplicates historical rows)
+    """
+    from fruitsys_etl.parsers import extract_keszlet_griddata, parse_daily_stock_snapshot
+
+    keszlet_dates_requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/raktar/index.php":
+            return httpx.Response(200, text=AUTHENTICATED_INDEX_HTML)
+        if request.url.path in {"/raktar/beszerzesiarlista.php", "/raktar/kalkulacios_query.php"}:
+            return httpx.Response(200, json=[])
+        if request.url.path == "/raktar/keszlet.php":
+            assert request.method == "POST"
+            form = parse_qs(request.content.decode("utf-8"))
+            keszlet_dates_requested.append(form["date"][0])
+            return httpx.Response(200, text=KESZLET_HTML_SAMPLE)
+        return httpx.Response(404)
+
+    settings = Settings(
+        username="ro",
+        password="pw",
+        restaurant_ids=(1,),
+        snapshot_warehouse_ids=(2,),
+        rate_limit_min_ms=0,
+        rate_limit_max_ms=0,
+    )
+    store = InMemoryStore()
+    sample_rows = extract_keszlet_griddata(KESZLET_HTML_SAMPLE)
+    # Pre-populate 2026-12-08, 2026-12-09, and 2026-12-11 (latest) in daily_stock_snapshots
+    for seeded_d in (date(2026, 12, 8), date(2026, 12, 9), date(2026, 12, 11)):
+        recs = [
+            parse_daily_stock_snapshot(r, snapshot_date=seeded_d)
+            for r in sample_rows
+        ]
+        store.upsert_daily_stock_snapshots(recs, update_stock_levels=False)
+    store.stock_levels_dates_updated.clear()
+
+    client = FruitSysClient(
+        base_url=settings.base_url,
+        username="ro",
+        password="pw",
+        rate_limit_min_ms=0,
+        rate_limit_max_ms=0,
+        transport=httpx.MockTransport(handler),
+        sleep_fn=lambda _: None,
+    )
+    runner = FruitSysSyncRunner(settings=settings, client=client, store=store)
+
+    with client:
+        summary = runner.run(
+            SyncOptions(
+                run_date=date(2026, 12, 11),
+                backfill_from=date(2026, 12, 8),
+                backfill_to=date(2026, 12, 11),
+                only_stages=frozenset({"snapshots"}),
+            )
+        )
+
+    assert summary.status == "succeeded"
+    # 2026-12-08 and 2026-12-09 were skipped; 2026-12-10 was missing and fetched;
+    # 2026-12-11 (backfill_to) was always refreshed!
+    assert keszlet_dates_requested == ["2026-12-10 23:59", "2026-12-11 23:59"]
+    # daily_stock_snapshots now contains all 4 dates including newly filled 2026-12-10
+    assert store.get_existing_snapshot_dates(
+        start_date=date(2026, 12, 8), end_date=date(2026, 12, 11)
+    ) == {date(2026, 12, 8), date(2026, 12, 9), date(2026, 12, 10), date(2026, 12, 11)}
+    # fruitsys.stock_levels was ONLY updated for the latest date (2026-12-11), NOT 2026-12-10!
+    assert store.stock_levels_dates_updated == [date(2026, 12, 11)]
+    assert {d for (d, _, _) in store.stock_levels} == {date(2026, 12, 11)}

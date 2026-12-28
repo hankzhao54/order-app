@@ -1,4 +1,4 @@
-"""Realistic FruitSys HTML/JSON mock fixtures (including real mined captures) for offline pytest runs."""
+"""Realistic FruitSys HTML/JSON mock fixtures (including live-verified wire payloads) for offline pytest runs."""
 
 from __future__ import annotations
 
@@ -51,73 +51,103 @@ AUTHENTICATED_INDEX_HTML = """<!DOCTYPE html>
 </html>
 """
 
+# Live-verified HTML Kendo `dataSource.data` page fixture (raktarak.php / szallitok.php / beszerzesiarlista.php)
+RAKTARAK_KENDO_HTML = """<!DOCTYPE html>
+<html lang="hu"><body>
+<div id="grid"></div>
+<script>
+jQuery(function(){
+  jQuery("#grid").kendoGrid({
+    "dataSource": {
+      "schema": {"model": {"fields": {"raktarid": {"type": "number"}}}},
+      "data": [
+        {"raktarid": 2, "raktarnev": "Bistro Raktár", "cim": "Széll Kálmán tér", "tipus": "0", "aktiv": "1"},
+        {"raktarid": 3, "raktarnev": "Tigris Raktár", "cim": "Kazinczy u.", "tipus": "0", "aktiv": "1"},
+        {"raktarid": 5, "raktarnev": "Neo Raktár", "cim": "Kiraly u.", "tipus": "0", "aktiv": "1"},
+        {"raktarid": 7, "raktarnev": "TiKk Raktár", "cim": "Központi", "tipus": "0", "aktiv": "1"},
+        {"raktarid": 11, "raktarnev": "Time Out Market", "cim": "Corvin", "tipus": "0", "aktiv": "1"}
+      ]
+    },
+    "sortable": true
+  });
+});
+</script>
+</body></html>"""
+
+# Live-verified keszlet.php `var griddata = [...]` using exact live keys:
+# alapanyagcsoportnev, alapanyagnev, cikkszam, kiszerelesnev, afa_ertek, keszleten, raktarnev,
+# fifoar, utolsoar, elszamoloar, alapanyag_id, ertek, utertek
 KESZLET_HTML_SAMPLE = r"""<!DOCTYPE html>
 <html lang="hu">
 <head><meta charset="utf-8" /><title>Készlet - FruitSys</title></head>
 <body>
 <form method="post" action="keszlet.php" id="filterForm">
-  <input type="text" id="ido" name="ido" value="2026-12-26 23:59:00" />
+  <input type="text" id="ido" name="ido" value="2026-12-26 23:59" />
   <input type="hidden" id="storage" name="storage" value="" />
   <input type="hidden" id="date" name="date" value="" />
-  <input type="hidden" id="kiszt" name="kiszt" value="1" />
+  <input type="hidden" id="kiszt" name="kiszt" value="0" />
   <input type="hidden" id="raktarankent" name="raktarankent" value="1" />
 </form>
 <div id="grid"></div>
 <script>
   $("#ido").kendoDateTimePicker({ format: "yyyy-MM-dd HH:mm:ss" });
-  // Stock snapshot embedded as Kendo grid data
   var griddata = [
     {
       "raktarid": 2,
-      "alapanyagid": 101,
+      "raktarnev": "Bistro Raktár",
+      "alapanyag_id": 101,
       "alapanyagnev": "Ramen tészta [friss]; 160g/adag",
-      "csoportnev": "Tészták",
-      "me": "kg",
-      "keszlet": "24,50",
-      "fifo_ar": "1 250,00",
-      "atlagar": "1 200,50",
-      "utolso_ar": "1 300,00",
+      "alapanyagcsoportnev": "Tészták",
+      "kiszerelesnev": "kg",
+      "keszleten": "24,50",
+      "fifoar": "1 250,00",
+      "elszamoloar": "1 200,50",
+      "utolsoar": "1 300,00",
       "ertek": "29 412,25",
-      "afa": "27"
+      "afa_ertek": "27"
     },
     {
       "raktarid": 11,
-      "alapanyagid": 102,
+      "raktarnev": "Time Out Market",
+      "alapanyag_id": 102,
       "alapanyagnev": "Sertés császár [Time Out]; extra",
-      "csoportnev": "Húsok",
-      "me": "kg",
-      "keszlet": "18,00",
-      "fifo_ar": "2 400,00",
-      "atlagar": "2 350,00",
-      "utolso_ar": "2 450,00",
+      "alapanyagcsoportnev": "Húsok",
+      "kiszerelesnev": "kg",
+      "keszleten": "18,00",
+      "fifoar": "2 400,00",
+      "elszamoloar": "2 350,00",
+      "utolsoar": "2 450,00",
       "ertek": "42 300,00",
-      "afa": "5"
+      "afa_ertek": "5"
     },
     {
       "raktarid": 5,
-      "alapanyagid": 103,
+      "raktarnev": "Neo Raktár",
+      "alapanyag_id": 103,
       "alapanyagnev": "Sáfrány [teszt \"idézőjel\"]",
-      "me": "g",
-      "keszlet": "10,00",
-      "atlagar": "120,00",
+      "kiszerelesnev": "g",
+      "keszleten": "10,00",
+      "elszamoloar": "120,00",
       "ertek": "1 200,00"
     },
     {
       "raktarid": 7,
-      "alapanyagid": 104,
+      "raktarnev": "TiKk Raktár",
+      "alapanyag_id": 104,
       "alapanyagnev": "Wagyu marha",
-      "me": "kg",
-      "keszlet": "600,00",
-      "atlagar": "5 000,00",
+      "kiszerelesnev": "kg",
+      "keszleten": "600,00",
+      "elszamoloar": "5 000,00",
       "ertek": "3 000 000,00"
     },
     {
       "raktarid": 3,
-      "alapanyagid": 105,
+      "raktarnev": "Tigris Raktár",
+      "alapanyag_id": 105,
       "alapanyagnev": "Újhagyma",
-      "me": "kg",
-      "keszlet": "-150,50",
-      "atlagar": "900,00",
+      "kiszerelesnev": "kg",
+      "keszleten": "-150,50",
+      "elszamoloar": "900,00",
       "ertek": "0,00"
     },
   ];
@@ -127,7 +157,6 @@ KESZLET_HTML_SAMPLE = r"""<!DOCTYPE html>
 </html>
 """
 
-# Real captured `var honapok` format from legacy_discovery_dump.txt `_discovery4`
 SZAMLALISTA20_HONAPOK_HTML = r"""<!DOCTYPE html>
 <html lang="hu"><body><script>
 var honapok = {
@@ -153,7 +182,6 @@ var honapok = {
 };
 </script></body></html>"""
 
-# Real captured receipt rows from `_sample_szamla` in legacy_discovery_dump.txt
 REAL_SAMPLE_RECEIPT_WOLT = {
     "unev": "Üzletvezető",
     "datum": "2026-12-07 21:43:50",

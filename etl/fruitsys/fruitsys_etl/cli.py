@@ -33,7 +33,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--env-file",
         default=None,
-        help="Optional path to .env file",
+        help="Optional path to .env file (auto-loads FRUITSYS_ENV_FILE or ./.env when omitted)",
     )
     parser.add_argument(
         "--log-level",
@@ -73,13 +73,8 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "Read-only inspect existing fruitsys_raw.receipts, fruitsys.workdays, fruitsys.stock_docs, "
-            "and fruitsys.stock_levels and idempotently seed multi-terminal-safe sync_ops.sync_watermarks"
+            "and fruitsys.stock_levels and idempotently seed multi-terminal sync_ops.sync_watermarks"
         ),
-    )
-    sync_cmd.add_argument(
-        "--historical-keszlet",
-        action="store_true",
-        help="POST confirmed storage/date/kiszt/raktarankent form params to keszlet.php for run-date snapshot",
     )
     sync_cmd.add_argument(
         "--dry-run",
@@ -94,7 +89,7 @@ def build_parser() -> argparse.ArgumentParser:
     sync_cmd.add_argument(
         "--refresh-analytics",
         action="store_true",
-        help="Invoke FRUITSYS_ANALYTICS_REFRESH_SQL after sync completes",
+        help="Invoke FRUITSYS_ANALYTICS_REFRESH_SQL (defaults to SELECT analytics.refresh_all();) after sync",
     )
 
     init_wm_cmd = sub.add_parser(
@@ -126,9 +121,11 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _run_bootstrap_watermarks(settings: Settings, *, dry_run: bool, parser: argparse.ArgumentParser) -> dict[str, object]:
+def _run_bootstrap_watermarks(
+    settings: Settings, *, dry_run: bool, parser: argparse.ArgumentParser
+) -> dict[str, object]:
     if not settings.database_url:
-        parser.error("DATABASE_URL is required for --init-watermarks-from-db / init-watermarks")
+        parser.error("DATABASE_URL (or FRUITSYS_DATABASE_URL) is required for --init-watermarks-from-db")
     store = PostgresStore.connect(settings.database_url)
     try:
         res = store.bootstrap_watermarks_from_db(dry_run=dry_run)
@@ -189,7 +186,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "sync":
         if args.init_watermarks_from_db:
             wm_out = _run_bootstrap_watermarks(settings, dry_run=args.dry_run, parser=parser)
-            # Standalone bootstrap when no sync stages/backfill/retry flags were requested
             if not (args.backfill_from or args.retry_unclosed or args.only):
                 sys.stdout.write(json.dumps(wm_out, ensure_ascii=False) + "\n")
                 return 0
@@ -208,13 +204,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             dry_run=args.dry_run,
             only_stages=only_stages,
             refresh_analytics=args.refresh_analytics,
-            historical_keszlet=args.historical_keszlet,
         )
 
         store: PostgresStore | None = None
         if not options.dry_run:
             if not settings.database_url:
-                parser.error("DATABASE_URL is required unless --dry-run is set")
+                parser.error("DATABASE_URL (or FRUITSYS_DATABASE_URL) is required unless --dry-run is set")
             store = PostgresStore.connect(settings.database_url)
 
         try:
@@ -245,7 +240,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             json.dumps(
                 {
                     "status": summary.status,
-                    "run_id": str(summary.run_id) if summary.run_id is not None else None,
+                    "run_id": summary.run_id,
                     "rows_fetched": summary.rows_fetched,
                     "rows_upserted": summary.rows_upserted,
                     "rows_skipped": summary.rows_skipped,

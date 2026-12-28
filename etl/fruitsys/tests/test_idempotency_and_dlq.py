@@ -1,12 +1,10 @@
-"""Tests for real production `order-app-db` 23-table DDL alignment, hard schema guardrails
-(`ForbiddenSchemaError` on ordering.*, public.*, auth.*, storage.*, kitchen.*),
-VIEW/GENERATED protections, and dead-letter isolation.
+"""Tests for real production `order-app-db` 23-table + deployed `012_sync_ops_and_analytics.sql` DDL alignment,
+hard schema guardrails (`ForbiddenSchemaError`), duplicate snapshot dedup, VIEW/GENERATED protections, and DLQ.
 """
 
 from __future__ import annotations
 
 import re
-import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -16,17 +14,22 @@ import pytest
 from fruitsys_etl import db
 from fruitsys_etl.client import FruitSysClient
 from fruitsys_etl.config import Settings
-from fruitsys_etl.db import PostgresStore, assert_allowed_sql
+from fruitsys_etl.db import PostgresStore, assert_allowed_sql, deduplicate_stock_snapshots
 from fruitsys_etl.exceptions import ForbiddenSchemaError
-from fruitsys_etl.parsers import ReceiptLineRecord, ReceiptRecord
+from fruitsys_etl.parsers import (
+    BUDAPEST_TZ,
+    DailyStockSnapshotRecord,
+    ReceiptLineRecord,
+    ReceiptRecord,
+)
 from fruitsys_etl.sync import FruitSysSyncRunner, SyncOptions
 from tests.fake_db import InMemoryStore, RecordingConnection
 from tests.fixtures import AUTHENTICATED_INDEX_HTML
 
-# Exact canonical column map extracted from production `order-app-db` pg_dump (23 fruitsys.* + 2 fruitsys_raw.*)
-# plus the `012_sync_ops_and_analytics.sql` contract tables.
+# Exact canonical column map extracted from production `order-app-db` (23 fruitsys.* + 2 fruitsys_raw.*)
+# AND REAL deployed `012_sync_ops_and_analytics.sql` (`vps_012_ddl.sql`).
 PRODUCTION_ORDER_APP_DB_SCHEMA: dict[str, set[str]] = {
-    # 2 fruitsys_raw.* tables (NOTE: fruitsys_raw.pages.id is GENERATED ALWAYS -> excluded from insertable cols)
+    # 2 fruitsys_raw.* tables (fruitsys_raw.pages.id is GENERATED ALWAYS -> excluded)
     "fruitsys_raw.pages": {"source", "params", "part", "headers", "rows", "fetched_at"},
     "fruitsys_raw.receipts": {
         "etterem", "szamlakid", "munkanapid", "datum", "kezdoido",
@@ -34,7 +37,7 @@ PRODUCTION_ORDER_APP_DB_SCHEMA: dict[str, set[str]] = {
         "asztal", "helyszin", "vendegszam", "userid", "user_nev", "felutok",
         "gep_id", "nktakrsz", "vip", "ugyfelid", "storno", "lines", "extra",
     },
-    # All 23 fruitsys.* tables (NOTE: fruitsys.receipt_lines.line_total is GENERATED ALWAYS -> excluded!)
+    # All 23 legacy fruitsys.* tables (fruitsys.receipt_lines.line_total is GENERATED ALWAYS -> excluded!)
     "fruitsys.cost_calc": {
         "restaurant_id", "kind", "product_id", "name", "category", "unit",
         "price", "cost_net", "cost_gross", "cost_pct", "inactive",
@@ -93,22 +96,29 @@ PRODUCTION_ORDER_APP_DB_SCHEMA: dict[str, set[str]] = {
     "fruitsys.vat": {"id", "name", "rate", "rate_takeaway"},
     "fruitsys.warehouses": {"id", "name", "address", "type", "active"},
     "fruitsys.workdays": {"restaurant_id", "id", "opened_at", "closed_at"},
-    # 012_sync_ops_and_analytics.sql contract tables
-    "sync_ops.sync_runs": {"id", "source", "kind", "status", "started_at", "finished_at", "note"},
-    "sync_ops.sync_run_steps": {
-        "id", "run_id", "step", "status", "rows_read", "rows_written",
-        "started_at", "finished_at", "detail",
-    },
-    "sync_ops.sync_watermarks": {"source", "entity", "watermark", "rows_total", "updated_at"},
-    "sync_ops.sync_errors": {"id", "run_id", "entity", "source_pk", "message", "payload", "created_at"},
-    "sync_ops.dq_flags": {
-        "id", "run_id", "severity", "entity", "ref", "warehouse_id", "code", "detail", "created_at",
-    },
-    # Optional 012 extension tables (checked via to_regclass before writes)
+    # REAL DEPLOYED `012_sync_ops_and_analytics.sql` tables (excluding GENERATED ALWAYS `id` on sync_ops!)
     "fruitsys.daily_stock_snapshots": {
-        "warehouse_id", "snapshot_date", "ingredient_id", "ingredient_name",
-        "unit", "qty", "fifo_price", "last_price", "value", "vat_rate", "dq_flag", "payload_hash",
+        "snapshot_date", "warehouse_id", "ingredient_id", "ingredient_name",
+        "group_name", "unit", "qty", "fifo_price", "last_price", "value", "vat_rate",
     },
+    "sync_ops.sync_runs": {
+        "kind", "status", "started_at", "finished_at", "rows_in", "rows_out", "note", "detail",
+    },
+    "sync_ops.sync_run_steps": {
+        "run_id", "step", "status", "started_at", "finished_at", "rows", "note",
+    },
+    "sync_ops.sync_watermarks": {"source", "entity", "watermark", "last_id", "updated_at"},
+    "sync_ops.sync_errors": {"run_id", "source", "entity", "ref", "message", "payload", "created_at"},
+    "sync_ops.dq_flags": {
+        "severity", "kind", "entity_type", "entity_ref",
+        "warehouse_id", "restaurant_id", "business_date",
+        "label", "detail", "value", "source", "flagged_at",
+    },
+    "sync_ops.map_locations": {
+        "fruitsys_warehouse_id", "warehouse_name", "location_id",
+        "include_in_analytics", "is_external_pos", "is_central_kitchen", "note",
+    },
+    # Optional future SCD2 table (checked via to_regclass before access)
     "fruitsys.recipe_versions": {
         "id", "restaurant_id", "product_id", "product_name", "category", "kind",
         "ingredient_id", "ingredient_name", "unit", "qty", "recipe_qty",
@@ -117,8 +127,8 @@ PRODUCTION_ORDER_APP_DB_SCHEMA: dict[str, set[str]] = {
 }
 
 
-def test_every_sql_statement_matches_real_order_app_db_23_tables_and_012_contract() -> None:
-    """Mechanically verify EVERY SQL_* constant in db.py against real order-app-db DDL."""
+def test_every_sql_statement_matches_real_order_app_db_and_deployed_012_ddl() -> None:
+    """Mechanically verify EVERY SQL_* constant in db.py against real order-app-db + deployed 012 DDL."""
     sql_constants = {
         name: val
         for name, val in vars(db).items()
@@ -144,7 +154,7 @@ def test_every_sql_statement_matches_real_order_app_db_23_tables_and_012_contrac
             cols = [c.strip().lower() for c in m.group(2).split(",") if c.strip()]
             for col in cols:
                 assert col in PRODUCTION_ORDER_APP_DB_SCHEMA[table], (
-                    f"{name}: column {table}.{col} not in real order-app-db DDL "
+                    f"{name}: column {table}.{col} not in real deployed DDL "
                     f"(allowed: {sorted(PRODUCTION_ORDER_APP_DB_SCHEMA[table])})"
                 )
             if table.startswith("fruitsys."):
@@ -158,14 +168,19 @@ def test_every_sql_statement_matches_real_order_app_db_23_tables_and_012_contrac
             table = m.group(1).lower()
             assert table in PRODUCTION_ORDER_APP_DB_SCHEMA, f"{name}: DELETE unknown table {table}"
 
-    # Verify ALL 23 real production fruitsys.* tables are explicitly covered by db.py SQL!
-    expected_23 = {
+    # Verify ALL 24 deployed fruitsys.* tables (23 legacy + daily_stock_snapshots) are covered!
+    expected_24 = {
         t
         for t in PRODUCTION_ORDER_APP_DB_SCHEMA
-        if t.startswith("fruitsys.") and t not in {"fruitsys.daily_stock_snapshots", "fruitsys.recipe_versions"}
+        if t.startswith("fruitsys.") and t != "fruitsys.recipe_versions"
     }
-    assert len(expected_23) == 23
-    assert expected_23 <= covered_fruitsys_tables, f"Missing tables: {expected_23 - covered_fruitsys_tables}"
+    assert len(expected_24) == 24
+    assert expected_24 <= covered_fruitsys_tables, f"Missing tables: {expected_24 - covered_fruitsys_tables}"
+
+    # Verify exact deployed 012 constraints
+    assert "ON CONFLICT (snapshot_date, warehouse_id, ingredient_name) DO UPDATE" in db.SQL_UPSERT_DAILY_STOCK_SNAPSHOT
+    assert "ON CONFLICT (source, entity) DO UPDATE" in db.SQL_UPSERT_WATERMARK
+    assert "'fruitsys_etl'" in db.SQL_INSERT_DQ_FLAG
 
 
 @pytest.mark.parametrize(
@@ -197,7 +212,7 @@ def test_hard_schema_guardrail_rejects_forbidden_schemas_views_and_destructive_d
         assert_allowed_sql(forbidden_sql)
 
 
-def test_analytics_refresh_guardrail_allows_only_analytics_functions() -> None:
+def test_analytics_refresh_guardrail_allows_refresh_all_and_rebuild_dq_flags() -> None:
     conn = RecordingConnection()
     pg = PostgresStore(conn)
     with pytest.raises(ForbiddenSchemaError):
@@ -208,23 +223,72 @@ def test_analytics_refresh_guardrail_allows_only_analytics_functions() -> None:
         pg.run_analytics_refresh("DROP TABLE fruitsys.stock_docs;")
 
     pg.run_analytics_refresh("SELECT analytics.refresh_all();")
-    assert len(conn.executed) == 1
+    pg.run_analytics_refresh("SELECT analytics.rebuild_dq_flags();")
+    assert len(conn.executed) == 2
     assert "analytics.refresh_all" in conn.executed[0][0]
+    assert "analytics.rebuild_dq_flags" in conn.executed[1][0]
 
 
-def test_postgres_store_executes_real_order_app_db_sql_cleanly() -> None:
+def test_postgres_store_executes_real_012_bigint_and_dedup_snapshot_sql_cleanly() -> None:
     conn = RecordingConnection(rowcount=0)
     pg = PostgresStore(conn)
-    run_id = pg.start_sync_run(source="fruitsys", kind="incremental", note="test")
-    assert isinstance(run_id, uuid.UUID)
+    run_id = pg.start_sync_run(kind="incremental", note="test")
+    assert isinstance(run_id, int) and run_id == 1
+    assert "INSERT INTO sync_ops.sync_runs (kind, status, started_at, note, detail)" in conn.executed[-1][0]
 
-    # Unchanged raw page skips update (rowcount=0 -> False)
-    assert pg.upsert_raw_page(source="raktarak", params={}, rows=[{"id": 2}]) is False
-    assert "INSERT INTO fruitsys_raw.pages" in conn.executed[-1][0]
-    assert "ON CONFLICT (source, params, part) DO UPDATE" in conn.executed[-1][0]
+    step_id = pg.start_sync_step(run_id=run_id, step="test_step")
+    assert isinstance(step_id, int)
+    pg.finish_sync_step(step_id, status="succeeded", rows=5, note="ok")
+    pg.finish_sync_run(run_id, status="succeeded", rows_in=5, rows_out=5, note="done")
+
+    # Duplicate ingredient_name within same (snapshot_date, warehouse_id) deduplicated cleanly!
+    ts = datetime(2026, 12, 27, 23, 59, 0, tzinfo=BUDAPEST_TZ)
+    s1 = DailyStockSnapshotRecord(
+        snapshot_date=date(2026, 12, 27),
+        at=ts,
+        fs_warehouse_id=2,
+        fs_ingredient_id=101,
+        ingredient_name="Liszt",
+        group_name="Szárazáru",
+        book_qty=Decimal("10"),
+        fifo_unit_cost=Decimal("400"),
+        avg_unit_cost=Decimal("400"),
+        last_unit_cost=Decimal("400"),
+        book_value_net=Decimal("4000"),
+        vat_rate=Decimal("27"),
+        unit_code="kg",
+        dq_flag=None,
+        payload_hash="h1",
+        raw_payload={},
+    )
+    s2 = DailyStockSnapshotRecord(
+        snapshot_date=date(2026, 12, 27),
+        at=ts,
+        fs_warehouse_id=2,
+        fs_ingredient_id=101,
+        ingredient_name="Liszt",
+        group_name="Szárazáru",
+        book_qty=Decimal("12"),
+        fifo_unit_cost=Decimal("400"),
+        avg_unit_cost=Decimal("400"),
+        last_unit_cost=Decimal("400"),
+        book_value_net=Decimal("4800"),
+        vat_rate=Decimal("27"),
+        unit_code="kg",
+        dq_flag=None,
+        payload_hash="h2",
+        raw_payload={},
+    )
+    assert len(deduplicate_stock_snapshots([s1, s2])) == 1
+    assert deduplicate_stock_snapshots([s1, s2])[0].book_qty == Decimal("12")
+
+    conn.executed.clear()
+    conn.rowcount = 1
+    pg.upsert_daily_stock_snapshots([s1, s2])
+    snap_inserts = [sql for sql, _ in conn.executed if "INSERT INTO fruitsys.daily_stock_snapshots" in sql]
+    assert len(snap_inserts) == 1
 
     # Receipt writes to fruitsys_raw.receipts (NEVER VIEW fruitsys.receipts!)
-    conn.rowcount = 1
     receipt = ReceiptRecord(
         fs_restaurant_id=1,
         fs_receipt_id=100093025,
@@ -270,7 +334,6 @@ def test_postgres_store_executes_real_order_app_db_sql_cleanly() -> None:
     assert pg.upsert_receipt(receipt) is True
     assert "INSERT INTO fruitsys_raw.receipts" in conn.executed[-1][0]
 
-    # Receipt lines omit GENERATED ALWAYS `line_total`
     stats = pg.replace_receipt_lines(
         fs_restaurant_id=1,
         fs_receipt_id=100093025,
@@ -284,8 +347,8 @@ def test_postgres_store_executes_real_order_app_db_sql_cleanly() -> None:
 def test_dead_letter_isolation_logs_bad_rows_without_aborting_batch() -> None:
     mixed_keszlet = """<html><body><script>
     var griddata = [
-      {"raktarid": 2, "alapanyagid": 201, "me": "kg", "keszlet": "12,50", "atlagar": "800,00", "ertek": "10 000,00"},
-      {"raktarid": 2, "alapanyagid": 202, "me": "kg", "keszlet": "BROKEN_QTY", "atlagar": "800,00"}
+      {"raktarid": 2, "alapanyag_id": 201, "alapanyagnev": "Liszt", "kiszerelesnev": "kg", "keszleten": "12,50", "elszamoloar": "800,00", "ertek": "10 000,00"},
+      {"raktarid": 2, "alapanyag_id": 202, "alapanyagnev": "Hibás", "kiszerelesnev": "kg", "keszleten": "BROKEN_QTY", "elszamoloar": "800,00"}
     ];
     </script></body></html>"""
 
@@ -302,13 +365,14 @@ def test_dead_letter_isolation_logs_bad_rows_without_aborting_batch() -> None:
         if request.url.path == "/raktar/keszlet.php":
             return httpx.Response(200, text=mixed_keszlet)
         if request.url.path == "/raktar/recepturatetelek_query.php":
-            return httpx.Response(200, json=mixed_recipes)
+            return httpx.Response(200, json={"data": mixed_recipes, "total": len(mixed_recipes)})
         return httpx.Response(404)
 
     settings = Settings(
         username="ro",
         password="pw",
         restaurant_ids=(1,),
+        snapshot_warehouse_ids=(2,),
         rate_limit_min_ms=0,
         rate_limit_max_ms=0,
     )
@@ -332,19 +396,61 @@ def test_dead_letter_isolation_logs_bad_rows_without_aborting_batch() -> None:
 
         assert summary.status == "partial"
         assert summary.rows_failed == 2
-        assert (run_date, 2, 201) in store.daily_stock_snapshots
-        assert (run_date, 2, 202) not in store.daily_stock_snapshots
+        assert (run_date, 2, "Liszt") in store.daily_stock_snapshots
+        assert (run_date, 2, "Hibás") not in store.daily_stock_snapshots
         assert len(store.recipe_versions) == 1
         assert store.recipe_versions[0].fs_product_id == 900
 
         assert len(store.sync_errors) == 2
         assert any("RECIPE_PARSE_ERROR" in e["message"] for e in store.sync_errors)
         assert any("KESZLET_PARSE_ERROR" in e["message"] for e in store.sync_errors)
+        assert isinstance(summary.run_id, int)
         assert store.sync_runs[summary.run_id]["status"] == "succeeded"
 
-        # Second identical run skips unchanged valid rows cleanly
         s2 = runner.run(
             SyncOptions(run_date=run_date, only_stages=frozenset({"recipes", "snapshots"}))
         )
         assert s2.rows_upserted == 0
         assert s2.rows_skipped == 2
+
+
+def test_postgres_store_historical_snapshots_skip_stock_levels_and_stock_doc_has_lines() -> None:
+    from fruitsys_etl.parsers import parse_daily_stock_snapshot
+
+    conn = RecordingConnection(
+        fetchall_queue=[
+            [(date(2026, 12, 8),), (date(2026, 12, 9),)],
+            [(10065, "bevetelezes", date(2026, 12, 20), Decimal("1210"), Decimal("1536.7"), "INV-1", None, True, False)],
+        ]
+    )
+    store = PostgresStore(conn)
+
+    existing_dates = store.get_existing_snapshot_dates(
+        start_date=date(2026, 12, 8),
+        end_date=date(2026, 12, 11),
+    )
+    assert existing_dates == {date(2026, 12, 8), date(2026, 12, 9)}
+    assert "fruitsys.daily_stock_snapshots" in conn.executed[-1][0]
+
+    headers = store.get_existing_stock_doc_headers(since_date=date(2026, 9, 1))
+    assert headers[10065].has_lines is False
+    assert "fruitsys.stock_doc_lines" in conn.executed[-1][0]
+
+    conn.executed.clear()
+    rec = parse_daily_stock_snapshot(
+        {
+            "raktarid": 2,
+            "alapanyag_id": 101,
+            "alapanyagnev": "Liszt",
+            "kiszerelesnev": "kg",
+            "keszleten": "10,0",
+            "fifoar": "400,0",
+            "utolsoar": "410,0",
+            "ertek": "4 000,0",
+        },
+        snapshot_date=date(2026, 12, 10),
+    )
+    store.upsert_daily_stock_snapshots([rec], update_stock_levels=False)
+    sqls = [sql for sql, _ in conn.executed]
+    assert any("INSERT INTO fruitsys.daily_stock_snapshots" in s for s in sqls)
+    assert not any("fruitsys.stock_levels" in s for s in sqls)

@@ -20,6 +20,64 @@ def test_login_html_fixture_is_2476_bytes_and_detected() -> None:
     assert is_login_html(LOGIN_HTML_2476, "text/html; charset=utf-8", expect_json=False)
     assert is_login_html("<html><body>oops</body></html>", "text/html", expect_json=True)
     assert not is_login_html('[{"id": 1}]', "application/json", expect_json=True)
+    # Live PHP quirk: JSON payload served with Content-Type: text/html; charset=UTF-8!
+    assert not is_login_html(
+        '{"munkanapok": [{"munkanapid": "100002312"}]}',
+        "text/html; charset=UTF-8",
+        expect_json=True,
+    )
+    assert not is_login_html(
+        '  [{"id": 1}]',
+        "text/html; charset=UTF-8",
+        expect_json=True,
+    )
+
+
+def test_php_json_served_as_text_html_succeeds_without_relogin() -> None:
+    """Regression test for Bug 1: POST /raktar/munkanapvalasztas_munkanapfeltolt.php returns
+    HTTP 200 with Content-Type: text/html; charset=UTF-8 and valid JSON body.
+    """
+    payload_text = json.dumps(
+        {
+            "munkanapok": [
+                {
+                    "nyitas_ido": "2026-12-27 11:35:09",
+                    "nyitzar": "2026-12-27 11:35:09 - 2026-12-27 20:13:04",
+                    "munkanapid": "100002312",
+                    "nap": "27",
+                }
+            ]
+        }
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/raktar/index.php" and request.method == "POST":
+            return httpx.Response(200, text=AUTHENTICATED_INDEX_HTML)
+        if request.url.path == "/raktar/munkanapvalasztas_munkanapfeltolt.php":
+            return httpx.Response(
+                200,
+                text=payload_text,
+                headers={"Content-Type": "text/html; charset=UTF-8"},
+            )
+        return httpx.Response(404)
+
+    client = FruitSysClient(
+        base_url="https://cloud.fruitsys.hu",
+        username="readonly",
+        password="secret",
+        rate_limit_min_ms=0,
+        rate_limit_max_ms=0,
+        transport=httpx.MockTransport(handler),
+        sleep_fn=lambda _: None,
+    )
+    with client:
+        res = client.post_form_json(
+            "/raktar/munkanapvalasztas_munkanapfeltolt.php",
+            data={"etteid": 1, "irany": 0, "ev": 2026, "honap": 12},
+        )
+
+    assert res["munkanapok"][0]["munkanapid"] == "100002312"
+    assert client.relogin_count == 0
 
 
 def test_http_200_loginform_triggers_auto_relogin_and_retry_success() -> None:
