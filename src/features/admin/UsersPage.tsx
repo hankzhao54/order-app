@@ -27,13 +27,17 @@ export default function UsersPage() {
   const [pw, setPw] = useState('')
   const roleLabel = (r: Role) => t(`role.${r}` as MessageKey)
   const locName = (id: string | null) => (locations.data ?? []).find(l => l.id === id)?.name_en
+  // kitchen_staff works only in the central kitchen — auto-bind it so the role functions
+  // and an empty location can never resolve to another store.
+  const centralId = (locations.data ?? []).find(l => l.is_central)?.id ?? ''
 
   async function create() {
     if (!f.username.trim() || f.password.length < 6) { fb.toast(t('users.needNamePw'), 'bad'); return }
     if (STORE_BOUND_ROLES.includes(f.role) && !f.location_id) { fb.toast(t('users.needLocation'), 'bad'); return }
     const email = toLoginEmail(f.username)
     const name = f.username.trim().split('@')[0]
-    const r = await run(() => api.adminUserAction({ action: 'create', email, password: f.password, full_name: name, role: f.role, location_id: f.location_id || null }),
+    const locId = f.location_id || (f.role === 'kitchen_staff' ? centralId : '')
+    const r = await run(() => api.adminUserAction({ action: 'create', email, password: f.password, full_name: name, role: f.role, location_id: locId || null }),
       { id: 'create', success: t('users.created', { name }) })
     if (r !== undefined) {
       api.logAudit('user.create', `user: ${name}`, { role: f.role })
@@ -46,7 +50,8 @@ export default function UsersPage() {
     if (STORE_BOUND_ROLES.includes(role) && !u.location_id) body += t('users.warnNoLoc') + ' '
     if (isStaffRole(role)) body += t('users.warnSeesAll')
     if (!await fb.confirm({ title: t('users.changeRole', { name: u.full_name || '', from: roleLabel(u.role), to: roleLabel(role) }), body: body || undefined })) return
-    await run(() => api.updateProfile(u.user_id, { role }), { id: u.user_id })
+    const patch = role === 'kitchen_staff' && !u.location_id && centralId ? { role, location_id: centralId } : { role }
+    await run(() => api.updateProfile(u.user_id, patch), { id: u.user_id })
     api.logAudit('user.role', `user: ${u.full_name}`, { role })
   }
   async function toggle(u: { user_id: string; full_name: string | null; is_active: boolean }) {
@@ -75,9 +80,9 @@ export default function UsersPage() {
           <Field label={t('login.username')} hint={t('users.usernameHint')}><Input value={f.username} autoCapitalize="none" autoCorrect="off" onChange={e => setF({ ...f, username: e.target.value })} /></Field>
           <Field label={t('login.password')} hint={t('users.pwHint')}><Input value={f.password} onChange={e => setF({ ...f, password: e.target.value })} /></Field>
           <Field label={t('users.role')}>
-            <Select value={f.role} onChange={e => setF({ ...f, role: e.target.value as Role })}>{ROLES.map(r => <option key={r} value={r}>{roleLabel(r)}</option>)}</Select>
+            <Select value={f.role} onChange={e => { const role = e.target.value as Role; setF(s => ({ ...s, role, location_id: role === 'kitchen_staff' && !s.location_id ? centralId : s.location_id })) }}>{ROLES.map(r => <option key={r} value={r}>{roleLabel(r)}</option>)}</Select>
           </Field>
-          <Field label={t('common.location')}>
+          <Field label={t('common.location')} hint={f.role === 'kitchen_staff' ? t('users.kitchenStaffLoc') : undefined}>
             <Select value={f.location_id} onChange={e => setF({ ...f, location_id: e.target.value })}>
               <option value="">—</option>
               {(locations.data ?? []).map(l => <option key={l.id} value={l.id}>{l.name_en}</option>)}

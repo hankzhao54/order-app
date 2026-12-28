@@ -1,0 +1,96 @@
+import { useMemo, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { PackagePlus, Trash2, Plus } from 'lucide-react'
+import * as prod from '@/lib/produce'
+import { postGoodsReceipt } from '@/lib/api'
+import { useI18n } from '@/lib/i18n'
+import { useLiveQueries } from '@/lib/query'
+import { useAction } from '@/lib/useAction'
+import { qtyUnit, fmtDateTime, fmtShortDate } from '@/lib/format'
+import { useFeedback } from '@/ui/feedback'
+import { Button, Empty, Field, Input, Select, Skeleton } from '@/ui/primitives'
+import { Sheet } from '@/ui/Sheet'
+
+const QK_STOCK = ['kitchen', 'stock']
+const QK_KCAT = ['kitchen', 'catalog']
+interface RLine { key: number; item: string; qty: string }
+
+export function StockTab({ centralId, locationName }: { centralId: string | null; locationName: string }) {
+  const { t } = useI18n()
+  const fb = useFeedback()
+  const stock = useQuery({ queryKey: QK_STOCK, queryFn: prod.kitchenStock })
+  const kcat = useQuery({ queryKey: QK_KCAT, queryFn: prod.kitchenCatalog })
+  useLiveQueries(['location_stock', 'stock_batches'], [QK_STOCK])
+  const { run, isBusy } = useAction([QK_STOCK])
+  const [recv, setRecv] = useState<{ supplier: string; lines: RLine[] } | null>(null)
+  const seq = useMemo(() => ({ n: 0 }), [])
+
+  const items = stock.data ?? []
+  const unitOf = useMemo(() => Object.fromEntries((kcat.data ?? []).map(c => [c.id, c.stock_unit || c.order_unit || ''])), [kcat.data])
+
+  async function submitReceipt() {
+    if (!recv || !centralId) return
+    const lines = recv.lines.filter(l => l.item && Number(l.qty.replace(',', '.')) > 0)
+    if (!lines.length) { fb.toast(t('prod.recvNeedLine'), 'bad'); return }
+    const r = await run(() => postGoodsReceipt({
+      location_id: centralId,
+      supplier_name: recv.supplier.trim() || null,
+      lines: lines.map(l => ({
+        item_id: l.item, unit_name: unitOf[l.item] || 'db', unit_factor: 1,
+        qty: Number(l.qty.replace(',', '.')), unit_price_net: 0, vat_rate: 27,   // quantity only — no price
+      })),
+    }), { id: 'recv', success: t('prod.recvOk') })
+    if (r !== undefined) setRecv(null)
+  }
+
+  const products = (kcat.data ?? [])
+
+  return (
+    <div className="stock-tab">
+      <div className="toggle-bar">
+        <span>{t('prod.stockScope', { loc: locationName })}</span>
+        <Button size="sm" variant="secondary" icon={<PackagePlus size={15} />}
+          onClick={() => setRecv({ supplier: '', lines: [{ key: ++seq.n, item: '', qty: '' }] })}>{t('prod.receive')}</Button>
+      </div>
+
+      {stock.isPending ? <Skeleton rows={6} /> : items.length === 0 ? (
+        <Empty title={t('prod.stockEmpty')} />
+      ) : items.map(r => (
+        <div key={r.catalog_item_id} className="inv-row">
+          <div>
+            <div className="prod-card-name">{r.name_en}</div>
+            <div className="prod-card-meta">
+              {t('prod.lastChange')}: {fmtDateTime(r.updated_at)}
+              {r.earliest_expiry && <> · {t('prod.lbl.expiry')} {fmtShortDate(r.earliest_expiry)}</>}
+            </div>
+          </div>
+          <div className="qty-val">{qtyUnit(r.qty, r.stock_unit)}</div>
+        </div>
+      ))}
+
+      <Sheet open={!!recv} onClose={() => setRecv(null)} title={t('prod.recvTitle')}
+        footer={<><Button variant="ghost" onClick={() => setRecv(null)}>{t('common.cancel')}</Button>
+          <Button variant="primary" loading={isBusy('recv')} onClick={submitReceipt}>{t('prod.recvSave')}</Button></>}>
+        <p className="muted small">{t('prod.recvNote')}</p>
+        <Field label={t('prod.supplier')}><Input value={recv?.supplier ?? ''} onChange={e => setRecv(s => s && { ...s, supplier: e.target.value })} /></Field>
+        {recv?.lines.map((l, i) => (
+          <div key={l.key} className="recv-line">
+            <Select value={l.item} onChange={e => setRecv(s => s && { ...s, lines: s.lines.map(x => x.key === l.key ? { ...x, item: e.target.value } : x) })}>
+              <option value="">—</option>
+              {products.map(p => <option key={p.id} value={p.id}>{p.name_en}</option>)}
+            </Select>
+            <div className="qty-edit">
+              <Input inputMode="decimal" placeholder={t('prod.qty')} value={l.qty}
+                onChange={e => setRecv(s => s && { ...s, lines: s.lines.map(x => x.key === l.key ? { ...x, qty: e.target.value } : x) })} />
+              <span className="qty-unit">{unitOf[l.item] || ''}</span>
+            </div>
+            {recv.lines.length > 1 && <Button size="sm" variant="ghost" aria-label={t('common.remove')} icon={<Trash2 size={14} />}
+              onClick={() => setRecv(s => s && { ...s, lines: s.lines.filter(x => x.key !== l.key) })} />}
+            {i === recv.lines.length - 1 && <Button size="sm" variant="ghost" aria-label={t('prod.addLine')} icon={<Plus size={14} />}
+              onClick={() => setRecv(s => s && { ...s, lines: [...s.lines, { key: ++seq.n, item: '', qty: '' }] })} />}
+          </div>
+        ))}
+      </Sheet>
+    </div>
+  )
+}

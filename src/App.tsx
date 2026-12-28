@@ -33,6 +33,7 @@ const RecipeDetailPage = lazy(() => import('./features/recipes/RecipeDetailPage'
 const RecipeEditPage = lazy(() => import('./features/recipes/RecipeEditPage'))
 const PrepListPage = lazy(() => import('./features/recipes/PrepListPage'))
 const RecipeAdminPage = lazy(() => import('./features/recipes/RecipeAdminPage'))
+const ProducePage = lazy(() => import('./features/produce/ProducePage'))
 
 function Loading() {
   return <div className="page"><Skeleton rows={6} /></div>
@@ -77,6 +78,7 @@ export function App() {
       <Route path="/no-role" element={<NoRolePage />} />
       <Route path="/trace/:id" element={<TracePage />} />
       <Route path="/" element={<Home />} />
+      <Route path="/produce" element={<Guard cap="produce" bare><ProducePage /></Guard>} />
       <Route path="/order" element={<Guard cap="order"><OrderPage /></Guard>} />
       <Route path="/buy" element={<Guard cap={['buy.request', 'buy.work']}><BuyListPage /></Guard>} />
       <Route path="/kitchen" element={<Guard cap="kitchen"><KitchenPage /></Guard>} />

@@ -6,7 +6,7 @@ export type Capability =
   | 'order' | 'order.anyLocation' | 'buy.request' | 'buy.work' | 'kitchen' | 'kitchenops' | 'labels'
   | 'dispatch' | 'dispatch.bulk' | 'inventory' | 'inventory.anyLocation' | 'inventory.overview'
   | 'receiving' | 'reports' | 'history' | 'history.all' | 'catalog' | 'catalog.prices' | 'admin'
-  | 'recipes' | 'recipes.edit' | 'recipes.manage' | 'analytics'
+  | 'recipes' | 'recipes.edit' | 'recipes.manage' | 'analytics' | 'produce'
 
 const CAPS: Record<Role, Capability[]> = {
   // stores no longer confirm deliveries in the app — the signed delivery note is the record (010)
@@ -15,7 +15,9 @@ const CAPS: Record<Role, Capability[]> = {
   store_manager: ['order', 'buy.request', 'history', 'inventory', 'receiving', 'recipes', 'analytics'],
   bar_staff: ['inventory', 'receiving', 'recipes'],
   chef: ['recipes', 'recipes.edit'],
-  kitchen_staff: ['recipes'],
+  // central-kitchen floor worker: the print-as-production workspace + read-only recipe SOP.
+  // Stock/receiving/stocktake live INSIDE /produce (central only, no prices); nothing else.
+  kitchen_staff: ['produce', 'recipes'],
   driver: ['buy.work', 'dispatch', 'history', 'history.all'],
   // finance_audit: group-wide READ ONLY. Only the four business/audit dashboards (/analytics).
   finance_audit: ['analytics'],
@@ -133,8 +135,8 @@ export function homeFor(role: Role | null | undefined): string {
     case 'kitchen_manager': return '/admin'   // Kitchen Ops console (no admin rights needed)
     case 'driver': return '/dispatch'
     case 'bar_staff': return '/inventory'
-    case 'chef':
-    case 'kitchen_staff': return '/recipes'
+    case 'kitchen_staff': return '/produce'   // central-kitchen print-as-production workspace
+    case 'chef': return '/recipes'
     case 'restaurant_orderer':
     case 'store_manager': return '/order'
     default: return '/no-role'
