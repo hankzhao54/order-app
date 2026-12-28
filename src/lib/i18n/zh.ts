@@ -18,7 +18,7 @@ export const zh: Record<MessageKey, string> = {
   'common.total': '合计',
   'common.unit': '单位',
 
-  'nav.dashboard': '总览',
+  'nav.dashboard': '中厨运营',
   'nav.order': '订货',
   'nav.kitchen': '厨房',
   "nav.dispatch": "送货",

@@ -18,7 +18,7 @@ export const en = {
   'common.unit': 'unit',
 
   // shell / nav
-  'nav.dashboard': 'Dashboard',
+  'nav.dashboard': 'Kitchen Ops',
   'nav.order': 'Order',
   'nav.kitchen': 'Kitchen',
   "nav.dispatch": "Delivery",
