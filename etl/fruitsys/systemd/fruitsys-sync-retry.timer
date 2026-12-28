@@ -1,0 +1,12 @@
+[Unit]
+Description=Retry FruitSys Unclosed Workdays at 07:00 and 10:00 Europe/Budapest (order-app-db)
+
+[Timer]
+OnCalendar=*-*-* 07:00:00 Europe/Budapest
+OnCalendar=*-*-* 10:00:00 Europe/Budapest
+RandomizedDelaySec=60
+Persistent=true
+Unit=fruitsys-sync-retry.service
+
+[Install]
+WantedBy=timers.target

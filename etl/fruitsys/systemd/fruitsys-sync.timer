@@ -1,0 +1,11 @@
+[Unit]
+Description=Run FruitSys Daily Incremental ETL at 04:30 Europe/Budapest (order-app-db)
+
+[Timer]
+OnCalendar=*-*-* 04:30:00 Europe/Budapest
+RandomizedDelaySec=60
+Persistent=true
+Unit=fruitsys-sync.service
+
+[Install]
+WantedBy=timers.target

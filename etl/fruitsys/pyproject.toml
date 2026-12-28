@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=69.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fruitsys-etl"
+version = "0.2.0"
+description = "Pure Python headless FruitSys daily incremental ETL client for order-app-db"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "httpx>=0.27,<1.0",
+    "psycopg[binary]>=3.2,<4.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0,<9.0",
+]
+
+[project.scripts]
+fruitsys-etl = "fruitsys_etl.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["fruitsys_etl*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
