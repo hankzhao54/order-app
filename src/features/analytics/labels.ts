@@ -40,6 +40,12 @@ const en: Dict = {
   huge_unit_value: 'Sky-high line value', negative_stock: 'Negative stock',
   unit_price_suspect: 'Suspect unit price', sold_without_recipe: 'On menu, no recipe/cost', receipt_imbalance: 'Receipt does not add up',
   empty: 'No data for this range',
+  // inactive inventory (018)
+  ofWhichInactive: 'of which inactive', inactiveItems: '{n} items', negLines: '{n} negative',
+  showInactive: 'Show inactive items ({n})', hideInactive: 'Hide inactive items',
+  daysNoChange: '{n}d no change', loadMore: 'Load more', inactiveNone: 'No inactive items in this scope',
+  colQty: 'Qty', colValue: 'Book value', colDays: 'No change',
+  coverageNote: 'Inactive = no document flow and no snapshot qty change for ≥ {t} days. Daily-snapshot history is {d} days; POS consumption is not in the document flows, so a few items last sold 24–89 days ago may show as inactive. Total valuation above is unchanged (includes inactive).',
 }
 
 const hu: Dict = {
@@ -73,6 +79,11 @@ const hu: Dict = {
   huge_unit_value: 'Irreális soron érték', negative_stock: 'Negatív készlet',
   unit_price_suspect: 'Gyanús egységár', sold_without_recipe: 'Menün, recept/költség nélkül', receipt_imbalance: 'Nyugta nem stimmel',
   empty: 'Nincs adat ebben az időszakban',
+  ofWhichInactive: 'ebből inaktív', inactiveItems: '{n} tétel', negLines: '{n} negatív',
+  showInactive: 'Inaktív tételek ({n})', hideInactive: 'Inaktív tételek elrejtése',
+  daysNoChange: '{n} napja nincs mozgás', loadMore: 'Több', inactiveNone: 'Nincs inaktív tétel ebben a körben',
+  colQty: 'Menny.', colValue: 'Könyv szerinti érték', colDays: 'Nincs mozgás',
+  coverageNote: 'Inaktív = nincs bizonylatmozgás és nincs készletváltozás a pillanatképben ≥ {t} napja. A napi pillanatkép-előzmény {d} nap; a POS-fogyás nincs a bizonylatokban, ezért néhány, 24–89 napja utoljára eladott tétel inaktívnak látszhat. A fenti összérték változatlan (az inaktívat is tartalmazza).',
 }
 
 const zh: Dict = {
@@ -106,6 +117,11 @@ const zh: Dict = {
   huge_unit_value: '单行天价估值', negative_stock: '负库存',
   unit_price_suspect: '可疑单价（疑单位错配）', sold_without_recipe: '在售缺配方/成本', receipt_imbalance: '小票金额不平',
   empty: '该区间暂无数据',
+  ofWhichInactive: '其中不活跃', inactiveItems: '{n} 项', negLines: '{n} 条负库存',
+  showInactive: '显示不活跃明细（{n}）', hideInactive: '收起不活跃明细',
+  daysNoChange: '{n} 天无变动', loadMore: '加载更多', inactiveNone: '该范围内没有不活跃条目',
+  colQty: '数量', colValue: '账面估值', colDays: '无变动',
+  coverageNote: '不活跃 = 距今 ≥ {t} 天既无单据流水、也无快照数量变化。每日快照历史为 {d} 天；POS 售卖消耗未进单据流水，因此少数 24–89 天前最后售出的条目可能被显示为不活跃。上方总估值口径不变（含不活跃）。',
 }
 
 const DICTS: Record<Lang, Dict> = { en, hu, zh }

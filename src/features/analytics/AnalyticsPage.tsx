@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Info } from 'lucide-react'
 import { useI18n } from '@/lib/i18n'
 import { huf, num, fmtShortDate, fmtDate } from '@/lib/format'
-import { Card, Empty, PageHeader, Segmented, Select, Skeleton, Stat } from '@/ui/primitives'
+import { Button, Card, Empty, PageHeader, Segmented, Select, Skeleton, Stat } from '@/ui/primitives'
 import * as an from '@/lib/analytics'
 import { useL } from './labels'
 import { AreaChart, Columns } from './Charts'
@@ -288,7 +288,14 @@ function Purchasing({ L, scope }: Props) {
 function Inventory({ L, scope }: Props) {
   const [all, setAll] = useState(false)
   const [sev, setSev] = useState<string>('')
+  const [showInactive, setShowInactive] = useState(false)
+  const [limit, setLimit] = useState(100)
   const inv = useQuery({ queryKey: ['an', 'inv', all], queryFn: () => an.getInventory({ all }) })
+  const inactive = useQuery({
+    queryKey: ['an', 'inv-inactive', all, limit],
+    enabled: showInactive,
+    queryFn: () => an.getInventoryInactive({ all, limit }),
+  })
   const dq = useQuery({ queryKey: ['an', 'dq', sev], queryFn: () => an.getDqList({ severity: sev || null }) })
   const audit = useQuery({ queryKey: ['an', 'audit'], queryFn: () => an.getAudit({}) })
 
@@ -298,15 +305,62 @@ function Inventory({ L, scope }: Props) {
   const maxGrp = Math.max(1, ...i.by_group.map(g => g.value))
   const counts = dq.data?.counts ?? {}
   const rows = dq.data?.rows ?? []
+  const ia = i.inactive
+  // scope changed (core/all) => reset the detail paging
+  const toggleInactive = () => { setShowInactive(s => !s); setLimit(100) }
 
   return (
     <>
       <div className="toolbar wrap" style={{ marginBottom: 12 }}>
         <Stat value={huf(i.total_value)} label={`${L('stockValue')} · ${L('asOf')} ${fmtShortDate(i.snapshot_date)}`} />
         <span className="grow" />
-        {scope.is_admin && <Segmented size="sm" value={all ? 'all' : 'core'} onChange={v => setAll(v === 'all')}
+        {scope.is_admin && <Segmented size="sm" value={all ? 'all' : 'core'} onChange={v => { setAll(v === 'all'); setLimit(100) }}
           options={[{ value: 'core', label: L('core5') }, { value: 'all', label: L('all11') }]} />}
       </div>
+
+      {/* inactive accounting: the total above stays full (incl. inactive); this breaks it out */}
+      <p className="note note-info gap-1" style={{ marginBottom: 12 }}>
+        <span className="dot" />
+        <span>
+          <b>{L('ofWhichInactive')}: {huf(ia.inactive_value)}</b>
+          {' · '}{L('inactiveItems').replace('{n}', num(ia.inactive_lines))}
+          {ia.inactive_negative_lines > 0 && <> · <span className="text-warn">{L('negLines').replace('{n}', num(ia.inactive_negative_lines))}</span></>}
+          {'  '}
+          <button type="button" className="link-btn" onClick={toggleInactive} style={{ marginLeft: 8 }}>
+            {showInactive ? L('hideInactive') : L('showInactive').replace('{n}', num(ia.inactive_lines))}
+          </button>
+        </span>
+      </p>
+
+      {showInactive && (
+        <Card className="table-wrap" style={{ marginBottom: 14 }}>
+          {inactive.isPending ? <Skeleton rows={6} /> : !((inactive.data?.rows ?? []).length) ? <Empty title={L('inactiveNone')} /> : (
+            <>
+              <table className="table">
+                <thead><tr><th>{L('ingredient')}</th><th>{L('byWarehouse')}</th><th className="num">{L('colQty')}</th><th className="num">{L('colValue')}</th><th className="num">{L('colDays')}</th></tr></thead>
+                <tbody>
+                  {(inactive.data?.rows ?? []).map((r, idx) => (
+                    <tr key={r.warehouse_id + ':' + r.ingredient_name + idx} className={r.negative ? 'row-inactive' : undefined}>
+                      <td>{r.ingredient_name} {r.negative && <span className="sev-P1">●</span>} <span className="muted small">{r.group_name}</span></td>
+                      <td>{r.warehouse_name ?? r.warehouse_id}</td>
+                      <td className={`num${r.negative ? ' text-bad' : ''}`}>{num(r.qty)} <span className="muted small">{r.unit}</span></td>
+                      <td className="num"><b>{huf(r.value)}</b></td>
+                      <td className="num">{L('daysNoChange').replace('{n}', num(r.days_inactive))}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {(inactive.data?.total ?? 0) > (inactive.data?.rows ?? []).length &&
+                <div className="center" style={{ marginTop: 10 }}>
+                  <Button size="sm" variant="secondary" onClick={() => setLimit(n => n + 100)}>{L('loadMore')} ({(inactive.data?.rows ?? []).length}/{inactive.data?.total})</Button>
+                </div>}
+            </>
+          )}
+        </Card>
+      )}
+      <p className="note note-info small" style={{ marginBottom: 12 }}>
+        {L('coverageNote').replace('{t}', String(i.threshold_days)).replace('{d}', String(i.snapshot_days))}
+      </p>
 
       <div className="an-grid cols2">
         <Card>
