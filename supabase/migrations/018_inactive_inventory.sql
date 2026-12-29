@@ -72,6 +72,8 @@ begin
   end if;
   return new;
 end $$;
+-- trigger firing does not consult EXECUTE privilege, so this only blocks direct calls by anon.
+revoke all on function ordering.guard_inventory_activity() from public, anon;
 drop trigger if exists zz_validate_inventory_activity on ordering.app_settings;
 create trigger zz_validate_inventory_activity before insert or update on ordering.app_settings
   for each row execute function ordering.guard_inventory_activity();
