@@ -96,6 +96,7 @@ function RangeBar({ L, range, setRange, from, to, net, setNet }: {
 
 // ---- 1. Overview & store margin ------------------------------------------------------------------
 function Overview({ L, scope }: Props) {
+  const { lang } = useI18n()
   const [range, setRange] = useState<DatePreset>('90')
   const [net, setNet] = useState(true)
   const [storeId, setStoreId] = useState<'group' | number>('group')
@@ -142,12 +143,15 @@ function Overview({ L, scope }: Props) {
   const bind = (s: string) => s.replace(/ /g, '\u00A0')
   const revLabel = `${L('revenue')} · ${bind(single ? single.store : L('groupTotal'))} · ${bind(periodLabel)}`
   const vsPrevLabel = prevRangeText ? `${L('vsPrev')} · ${bind(prevRangeText)}` : L('vsPrev')
+  const sep = lang === 'zh' ? '：' : ': '
   const fcNaText = fc.naReason === 'central_kitchen' ? L('foodCostNaCk') : L('foodCostNaNeutral')
-  const foodCostLabel = fc.isNotApplicable
-    ? `${L('foodCost')} · ${fcNaText}`
-    : fc.isSingleDay
-      ? `${L('foodCost')} · ${bind(L('foodCostSingleDayShort'))} · ${bind(L('foodCostNetBasis'))}`
-      : `${L('foodCost')} · ${bind(L('foodCostNetBasis'))}`
+  const foodCostLabel = fc.isNotApplicable ? (
+    <span>{L('foodCost')} · {fcNaText}</span>
+  ) : fc.isSingleDay ? (
+    <span>{L('foodCost')} · {bind(L('foodCostSingleDayShort'))} · <span className="ps-nowrap">{L('foodCostNetBasis')}</span></span>
+  ) : (
+    <span>{L('foodCost')} · <span className="ps-nowrap">{L('foodCostNetBasis')}</span></span>
+  )
   // Storno "rate" column must be a RATE, not the raw storno count the API returns per store
   // (that's why it read 110 / 124). rate = storno ÷ (valid + storno). We keep the count in brackets.
   const stornoPct = (s: an.OverviewStore) => {
@@ -193,7 +197,7 @@ function Overview({ L, scope }: Props) {
       {fc.isNotApplicable && (
         <p className="note note-info gap-1" style={{ marginBottom: 8 }}>
           <span className="dot" />
-          <span><b>{L('foodCost')}</b>：{fcNaText}</span>
+          <span><b>{L('foodCost')}</b>{sep}{fcNaText}</span>
         </p>
       )}
       {!fc.isNotApplicable && (fc.isSingleDay || fc.isDataIncomplete) && (
@@ -201,13 +205,13 @@ function Overview({ L, scope }: Props) {
           <span className="dot" />
           <span>
             <b>{fc.isSingleDay ? L('foodCostSingleDay') : L('foodCostIncomplete')}</b>
-            {fc.isSingleDay && <>：{L('foodCostSingleDayHint')}</>}
+            {fc.isSingleDay && <>{sep}{L('foodCostSingleDayHint')}</>}
             {fc.stores.length > 0 && (
               <>
-                {fc.isSingleDay ? ' ' : '：'}
+                {fc.isSingleDay ? ' ' : sep}
                 {fc.stores.map(s =>
                   `${s.warehouse_name ?? s.warehouse_id} · ${L('lastPurchaseDoc')} ${s.last_doc ? fmtDate(s.last_doc) : '—'}`
-                ).join('；')}
+                ).join(lang === 'zh' ? '；' : '; ')}
               </>
             )}
           </span>
