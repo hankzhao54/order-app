@@ -8,6 +8,7 @@ import { Button, Card, Empty, PageHeader, Segmented, Select, Skeleton, Stat } fr
 import * as an from '@/lib/analytics'
 import { useL, movementLabel } from './labels'
 import { issueText, severityText } from './dqText'
+import { formatAuditDetail } from './auditText'
 import { AreaChart, Columns } from './Charts'
 import { ValuationGuardrailsPanel } from './ValuationGuardrailsPanel'
 import { PriceSurgeSection } from './PriceSurgeSection'
@@ -49,7 +50,7 @@ export default function AnalyticsPage() {
       <PageHeader
         title={L('title')}
         actions={
-          <Segmented value={tab} onChange={setTab} options={[
+          <Segmented className="an-tabs-seg" value={tab} onChange={setTab} options={[
             { value: 'overview', label: L('tabOverview') }, { value: 'sales', label: L('tabSales') },
             { value: 'purchasing', label: L('tabPurchasing') }, { value: 'inventory', label: L('tabInventory') },
           ]} />
@@ -115,20 +116,24 @@ function Overview({ L, scope }: Props) {
   const o = q.data!
   const k = o.kpis
   const single = multiStore && storeId !== 'group' ? o.stores.find(s => s.restaurant_id === storeId) : null
+  const ownStoreName = !multiStore
+    ? (o.stores[0]?.store ?? scope.restaurants[0]?.restaurant_name ?? scope.warehouses[0]?.warehouse_name ?? null)
+    : null
+  const activeStoreName = single ? single.store : ownStoreName
   const fc = getFoodCostDisplay(k, { from: o.from, to: o.to })
   const deltaPct = single && single.revenue_delta_pct !== undefined ? single.revenue_delta_pct : k.revenue_delta_pct
   const effPrevFrom = o.prev_from ?? prevFrom
   const effPrevTo = o.prev_to ?? prevTo
   const prevRangeText = effPrevFrom && effPrevTo ? formatDateRange(effPrevFrom, effPrevTo) : null
-  const scopeNote = single
-    ? L('storeNote').replace('{s}', single.store)
+  const scopeNote = activeStoreName
+    ? L('storeNote').replace('{s}', activeStoreName)
     : L('consolidatedNote').replace('{n}', String(scope.restaurants.length))
   const periodLabel = L(presetLabelKey(range))
   // Bind each segment's internal spaces with a no-break space so the label only ever
   // wraps at the " · " separators — never splitting "90 天" / "90 nap" and dropping the
   // trailing unit onto a line of its own inside the narrow KPI card.
   const bind = (s: string) => s.replace(/ /g, '\u00A0')
-  const revLabel = `${L('revenue')} · ${bind(single ? single.store : L('groupTotal'))} · ${bind(periodLabel)}`
+  const revLabel = `${L('revenue')} · ${bind(activeStoreName ?? L('groupTotal'))} · ${bind(periodLabel)}`
   const vsPrevLabel = prevRangeText ? `${L('vsPrev')} · ${bind(prevRangeText)}` : L('vsPrev')
   const foodCostLabel = fc.isSingleDay ? `${L('foodCost')} · ${bind(L('foodCostSingleDayShort'))}` : L('foodCost')
   // Storno "rate" column must be a RATE, not the raw storno count the API returns per store
@@ -480,7 +485,7 @@ function Inventory({ L, scope }: Props) {
           <table className="table" style={{ marginTop: 8 }}>
             <thead><tr><th>{L('rule')}</th><th>{L('subject')}</th><th>{L('detail')}</th><th>{L('severity')}</th></tr></thead>
             <tbody>{(audit.data?.checks ?? []).filter(c => c.severity !== 'ok').slice(0, 100).map((c, idx) => (
-              <tr key={idx}><td><b>{c.rule}</b> <span className="muted small">{L('aud' + c.rule) !== 'aud' + c.rule ? L('aud' + c.rule) : c.title}</span></td><td>{c.subject}</td><td className="muted small">{c.detail}</td>
+              <tr key={idx}><td><b>{c.rule}</b> <span className="muted small">{L('aud' + c.rule) !== 'aud' + c.rule ? L('aud' + c.rule) : c.title}</span></td><td>{c.subject}</td><td className="muted small">{formatAuditDetail(c.rule, c.detail, lang)}</td>
                 <td><span className={c.severity.startsWith('P') ? `sev-${c.severity}` : 'muted'}>
                   {(c.severity === 'P0' || c.severity === 'P1' || c.severity === 'P2') ? severityText(c.severity, lang) : c.severity}
                 </span></td></tr>

@@ -5,17 +5,22 @@ export function setFormatLocale(lang: string) {
   currentLocale = lang === 'hu' ? 'hu-HU' : lang === 'zh' ? 'zh-CN' : 'en-GB'
 }
 
-export function num(n: number | string | null | undefined): string {
-  if (n == null || n === '') return ''
-  const v = Number(n)
-  if (!Number.isFinite(v)) return String(n)
-  return Number.isInteger(v) ? String(v) : String(Math.round(v * 1000) / 1000)
-}
-
 // A no-break space binds a unit to its number so "123 Ft" / "5 kg" never wrap apart,
 // even outside tables (cards, inline text). hu-HU already groups digits with U+00A0,
 // so the whole figure stays on one line.
 const NBSP = '\u00A0'
+
+export function num(n: number | string | null | undefined): string {
+  if (n == null || n === '') return ''
+  const v = Number(n)
+  if (!Number.isFinite(v)) return String(n)
+  const rounded = Number.isInteger(v) ? v : Math.round(v * 1000) / 1000
+  const s = String(rounded)
+  if (Math.abs(rounded) < 10000) return s
+  const [intPart, decPart] = s.split('.')
+  const grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, NBSP)
+  return decPart != null ? `${grouped}.${decPart}` : grouped
+}
 
 export function qtyUnit(q: number | string | null | undefined, unit?: string | null): string {
   const s = num(q)
