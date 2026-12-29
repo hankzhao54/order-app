@@ -76,15 +76,24 @@ class SyncOptions:
     run_date: date
     backfill_from: date | None = None
     backfill_to: date | None = None
+    refresh_snapshot_dates: tuple[date, ...] = ()
     retry_unclosed: bool = False
     dry_run: bool = False
     only_stages: frozenset[str] | None = None
     refresh_analytics: bool = False
 
     @property
+    def is_historical_snapshot_refresh_only(self) -> bool:
+        return bool(self.refresh_snapshot_dates) and all(
+            d < self.run_date for d in self.refresh_snapshot_dates
+        )
+
+    @property
     def run_kind(self) -> str:
         if self.retry_unclosed:
             return "retry_unclosed"
+        if self.refresh_snapshot_dates:
+            return "snapshot_refresh"
         if self.backfill_from is not None:
             return "backfill"
         return "incremental"
@@ -95,6 +104,8 @@ class SyncOptions:
             return "dry_run"
         if self.retry_unclosed:
             return "retry_unclosed"
+        if self.refresh_snapshot_dates:
+            return "snapshot_refresh"
         if self.backfill_from is not None:
             return "backfill"
         return "daily_incremental"
@@ -200,6 +211,7 @@ class FruitSysSyncRunner:
                     "run_date": options.run_date.isoformat(),
                     "backfill_from": options.backfill_from.isoformat() if options.backfill_from else None,
                     "backfill_to": options.backfill_to.isoformat() if options.backfill_to else None,
+                    "refresh_snapshot_dates": [d.isoformat() for d in options.refresh_snapshot_dates],
                 },
             )
             summary.run_id = run_id
@@ -208,6 +220,13 @@ class FruitSysSyncRunner:
             if options.retry_unclosed:
                 self._sync_workday_slices(run_id, options, summary)
             else:
+                if (
+                    not options.dry_run
+                    and self.store is not None
+                    and (options.stage_enabled("snapshots") or options.stage_enabled("stock_docs"))
+                    and not options.is_historical_snapshot_refresh_only
+                ):
+                    self.store.clear_etl_dq_flags()
                 if options.stage_enabled("master"):
                     self._sync_master_endpoints(run_id, options, summary)
                 if options.stage_enabled("recipes"):
@@ -332,10 +351,12 @@ class FruitSysSyncRunner:
         *,
         run_date: date | None = None,
         restaurant_id: int | None = None,
+        persist_dq_flags: bool = True,
+        emit_alerts: bool = True,
     ) -> None:
         for issue in issues:
             summary.dq_issues.append(issue)
-            if self.store is not None:
+            if persist_dq_flags and self.store is not None:
                 self.store.record_dq_flag(
                     severity=issue.severity if issue.severity in {"P0", "P1", "P2"} else "P2",
                     kind=issue.code,
@@ -347,7 +368,7 @@ class FruitSysSyncRunner:
                     label=issue.message[:200],
                     detail=issue.details,
                 )
-            if issue.severity == "P0":
+            if emit_alerts and issue.severity == "P0":
                 self.alerts.emit_dq_p0_anomaly(
                     code=issue.code,
                     entity_name=issue.entity_name,
@@ -599,8 +620,9 @@ class FruitSysSyncRunner:
         )
 
         # 3a. Purchase prices -> fruitsys.purchase_prices (HTML Kendo dataSource.data)
+        # Skipped on purely historical --refresh-snapshot-date runs.
         pp_spec = self.registry.get("beszerzesiarlista")
-        if pp_spec.is_configured and pp_spec.path:
+        if pp_spec.is_configured and pp_spec.path and not options.is_historical_snapshot_refresh_only:
             step_id = self._start_step(run_id, f"snapshot:beszerzesiarlista:{options.run_date.isoformat()}")
             fetched = upserted = skipped = 0
             try:
@@ -645,7 +667,7 @@ class FruitSysSyncRunner:
 
         # 3b. Cost calculation -> fruitsys.cost_calc (NON-FATAL: HTTP 500 logged without blocking run!)
         cc_spec = self.registry.get("kalkulacios_query")
-        if cc_spec.is_configured and cc_spec.path:
+        if cc_spec.is_configured and cc_spec.path and not options.is_historical_snapshot_refresh_only:
             tipus_values = cc_spec.extra_param_grid.get("tipus", ("1",))
             for rid in self.settings.restaurant_ids:
                 for tipus in tipus_values:
@@ -703,13 +725,21 @@ class FruitSysSyncRunner:
                         )
 
         # 3c. Daily stock snapshots via live-verified POST /raktar/keszlet.php per warehouse
-        # Supports multi-day historical backfill skipping already-populated dates (always refreshes latest date)
-        # and ONLY updates `fruitsys.stock_levels` for the latest date!
+        # Supports:
+        #   - --refresh-snapshot-date YYYY-MM-DD (force re-fetch even if date already exists;
+        #     preserves stock_levels and skips sync_ops.dq_flags for historical dates < run_date)
+        #   - --backfill-from / --backfill-to (skips dates already present, always refreshes target_end)
+        #   - Normal daily run (refreshes run_date, updates stock_levels & fresh fruitsys_etl dq_flags)
         kz_spec = self.registry.get("keszlet")
         if kz_spec.is_configured and kz_spec.path:
-            target_end = options.backfill_to or options.run_date
             existing_dates: set[date] = set()
-            if options.backfill_from is not None:
+            force_refresh_dates: set[date] = set()
+            if options.refresh_snapshot_dates:
+                snapshot_dates = sorted(set(options.refresh_snapshot_dates))
+                force_refresh_dates = set(snapshot_dates)
+                target_end = max(snapshot_dates)
+            elif options.backfill_from is not None:
+                target_end = options.backfill_to or options.run_date
                 existing_dates = (
                     self.store.get_existing_snapshot_dates(
                         start_date=options.backfill_from,
@@ -718,13 +748,14 @@ class FruitSysSyncRunner:
                     if self.store is not None
                     else set()
                 )
-                snapshot_dates: list[date] = []
+                snapshot_dates = []
                 cur_d = options.backfill_from
                 while cur_d <= target_end:
                     if cur_d not in existing_dates or cur_d == target_end:
                         snapshot_dates.append(cur_d)
                     cur_d += timedelta(days=1)
             else:
+                target_end = options.run_date
                 snapshot_dates = [options.run_date]
 
             kiszt = str(kz_spec.default_params.get("kiszt", "0"))
@@ -736,7 +767,8 @@ class FruitSysSyncRunner:
                 snap_ts = datetime(
                     snap_date.year, snap_date.month, snap_date.day, 23, 59, 0, tzinfo=BUDAPEST_TZ
                 )
-                is_latest_date = snap_date == target_end
+                is_historical = snap_date < options.run_date
+                is_latest_date = (not is_historical) and (snap_date == target_end)
                 step_id = self._start_step(run_id, f"snapshots:{scope_key}")
                 fetched = upserted = skipped = failed = 0
                 try:
@@ -778,7 +810,13 @@ class FruitSysSyncRunner:
                                     )
                                     continue
                                 issues = check_daily_stock_snapshot(rec)
-                                self._emit_dq_issues(issues, summary, run_date=snap_date)
+                                self._emit_dq_issues(
+                                    issues,
+                                    summary,
+                                    run_date=snap_date,
+                                    persist_dq_flags=not is_historical,
+                                    emit_alerts=not is_historical,
+                                )
                                 dq_flag = format_dq_flag(issues)
                                 if dq_flag:
                                     rec = replace(rec, dq_flag=dq_flag)
@@ -807,7 +845,13 @@ class FruitSysSyncRunner:
                                 )
                                 continue
                             issues = check_daily_stock_snapshot(rec)
-                            self._emit_dq_issues(issues, summary, run_date=snap_date)
+                            self._emit_dq_issues(
+                                issues,
+                                summary,
+                                run_date=snap_date,
+                                persist_dq_flags=not is_historical,
+                                emit_alerts=not is_historical,
+                            )
                             dq_flag = format_dq_flag(issues)
                             if dq_flag:
                                 rec = replace(rec, dq_flag=dq_flag)
@@ -820,7 +864,8 @@ class FruitSysSyncRunner:
                             rows=all_raw_rows,
                         )
                         needs_snapshot_fill = (
-                            options.backfill_from is not None and snap_date not in existing_dates
+                            snap_date in force_refresh_dates
+                            or (options.backfill_from is not None and snap_date not in existing_dates)
                         )
                         if page_changed or needs_snapshot_fill:
                             stats = self.store.upsert_daily_stock_snapshots(

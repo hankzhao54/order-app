@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from fruitsys_etl.endpoints import assert_safe_fruitsys_path
 from fruitsys_etl.exceptions import (
     AuthRetryExhaustedError,
     FruitSysError,
@@ -111,11 +112,17 @@ class FruitSysClient:
                 "User-Agent": "order-app-fruitsys-etl/0.2 (pure-python-httpx)",
                 "Accept-Language": "hu-HU,hu;q=0.9,en;q=0.8",
             },
+            event_hooks={"request": [self._guard_httpx_request]},
             transport=transport,
         )
         self._logged_in = False
         self._relogin_count = 0
         self._request_count = 0
+
+    @staticmethod
+    def _guard_httpx_request(request: httpx.Request) -> None:
+        """Defense-in-depth httpx request hook: blocks forbidden paths even on raw self._client calls."""
+        assert_safe_fruitsys_path(request.method, str(request.url))
 
     @property
     def relogin_count(self) -> int:
@@ -153,6 +160,7 @@ class FruitSysClient:
         data: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
     ) -> httpx.Response:
+        assert_safe_fruitsys_path(method, path)
         max_attempts = len(self.backoff_schedule) + 1
         last_exc: Exception | None = None
 
@@ -268,6 +276,8 @@ class FruitSysClient:
         data: dict[str, Any] | None = None,
         expect_json: bool = True,
     ) -> httpx.Response:
+        # P0 guardrail BEFORE any login, jitter, or HTTP traffic
+        assert_safe_fruitsys_path(method, path)
         with self._lock:
             if not self._logged_in:
                 try:
@@ -354,6 +364,7 @@ class FruitSysClient:
 
     def head(self, path: str, params: dict[str, Any] | None = None) -> httpx.Response:
         """Perform a read-only HEAD request (used by read-only discovery probes)."""
+        assert_safe_fruitsys_path("HEAD", path)
         with self._lock:
             self._ensure_logged_in_unlocked()
             return self._send_with_backoff("HEAD", path, params=params)

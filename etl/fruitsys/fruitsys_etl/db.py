@@ -35,7 +35,10 @@ from fruitsys_etl.parsers import (
     parse_bool,
     parse_date,
     parse_hu_decimal,
+    parse_inactive_flag,
+    parse_ingredient,
     parse_int,
+    parse_product,
     terminal_prefix_of,
 )
 
@@ -250,6 +253,8 @@ class StoreProtocol(Protocol):
         payload: Any,
     ) -> None: ...
 
+    def clear_etl_dq_flags(self) -> int: ...
+
     def record_dq_flag(
         self,
         *,
@@ -407,6 +412,11 @@ ON CONFLICT (source, entity) DO UPDATE SET
 SQL_INSERT_SYNC_ERROR = """
 INSERT INTO sync_ops.sync_errors (run_id, source, entity, ref, message, payload, created_at)
 VALUES (%s, %s, %s, %s, %s, %s, NOW())
+"""
+
+SQL_DELETE_ETL_DQ_FLAGS = """
+DELETE FROM sync_ops.dq_flags
+WHERE source = 'fruitsys_etl'
 """
 
 SQL_INSERT_DQ_FLAG = """
@@ -1217,6 +1227,14 @@ class PostgresStore:
             )
         self._conn.commit()
 
+    def clear_etl_dq_flags(self) -> int:
+        """Delete prior `source = 'fruitsys_etl'` DQ flags before writing fresh latest-day flags."""
+        with self._conn.cursor() as cur:
+            self._exec(cur, SQL_DELETE_ETL_DQ_FLAGS)
+            deleted = cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+        self._conn.commit()
+        return deleted
+
     def record_dq_flag(
         self,
         *,
@@ -1444,21 +1462,22 @@ class PostgresStore:
             elif endpoint_name == "termek_query" and fs_restaurant_id is not None:
                 self._exec(cur, SQL_DELETE_PRODUCTS, (fs_restaurant_id,))
                 for r in rows:
+                    prod = parse_product(r, fs_restaurant_id=fs_restaurant_id)
                     self._exec(
                         cur,
                         SQL_INSERT_PRODUCT,
                         (
-                            fs_restaurant_id,
-                            parse_int(r.get("termekid") or r.get("id")),
-                            r.get("nev") or r.get("termeknev") or r.get("name"),
-                            r.get("kategoria") or r.get("kategorianev") or r.get("category"),
-                            r.get("afanev") or r.get("vat_name"),
-                            r.get("kiszerelesnev") or r.get("me") or r.get("unit"),
-                            parse_hu_decimal(r.get("ar") or r.get("price")),
-                            parse_bool(r.get("inaktiv") or r.get("inactive"), default=False),
-                            r.get("vonalkod") or r.get("barcode"),
-                            r.get("ntak") or r.get("ntak_category"),
-                            parse_bool(r.get("vanrecept") or r.get("has_recipe"), default=False),
+                            prod.restaurant_id,
+                            prod.product_id,
+                            prod.name,
+                            prod.category,
+                            prod.vat_name,
+                            prod.unit,
+                            prod.price,
+                            prod.inactive,
+                            prod.barcode,
+                            prod.ntak_category,
+                            prod.has_recipe,
                         ),
                     )
             elif endpoint_name == "termekar_query" and fs_restaurant_id is not None:
@@ -1511,23 +1530,23 @@ class PostgresStore:
         upserted = skipped = 0
         with self._conn.cursor() as cur:
             for r in rows:
-                ing_id = parse_int(r.get("alapanyagid") or r.get("id"))
-                if ing_id is None:
+                ing = parse_ingredient(r)
+                if ing.ingredient_id is None:
                     skipped += 1
                     continue
                 self._exec(
                     cur,
                     SQL_UPSERT_INGREDIENT,
                     (
-                        ing_id,
-                        r.get("nev") or r.get("alapanyagnev") or r.get("name"),
-                        r.get("cikkszam") or r.get("sku"),
-                        r.get("csoportnev") or r.get("group_name"),
-                        parse_int(r.get("afaid") or r.get("vat_id")),
-                        r.get("afanev") or r.get("vat_name"),
-                        parse_int(r.get("tipus") or r.get("type")),
-                        r.get("kiszerelesnev") or r.get("me") or r.get("base_unit"),
-                        parse_bool(r.get("vanrecept") or r.get("has_recipe"), default=False),
+                        ing.ingredient_id,
+                        ing.name,
+                        ing.sku,
+                        ing.group_name,
+                        ing.vat_id,
+                        ing.vat_name,
+                        ing.ingredient_type,
+                        ing.base_unit,
+                        ing.has_recipe,
                     ),
                 )
                 if cur.rowcount > 0:
@@ -1593,7 +1612,7 @@ class PostgresStore:
                         parse_hu_decimal(r.get("netto_koltseg") or r.get("cost_net") or r.get("netto")),
                         parse_hu_decimal(r.get("brutto_koltseg") or r.get("cost_gross") or r.get("brutto")),
                         parse_hu_decimal(r.get("koltseg_szazalek") or r.get("cost_pct") or r.get("elabe")),
-                        parse_bool(r.get("inaktiv") or r.get("inactive"), default=False),
+                        parse_inactive_flag(r.get("inaktiv") or r.get("inactive"), default=False),
                     ),
                 )
         self._conn.commit()

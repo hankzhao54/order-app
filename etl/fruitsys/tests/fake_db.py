@@ -288,6 +288,11 @@ class InMemoryStore:
             }
         )
 
+    def clear_etl_dq_flags(self) -> int:
+        before = len(self.dq_flags)
+        self.dq_flags = [f for f in self.dq_flags if f.get("source") != "fruitsys_etl"]
+        return before - len(self.dq_flags)
+
     def record_dq_flag(
         self,
         *,

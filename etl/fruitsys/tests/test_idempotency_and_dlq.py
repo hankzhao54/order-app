@@ -454,3 +454,40 @@ def test_postgres_store_historical_snapshots_skip_stock_levels_and_stock_doc_has
     sqls = [sql for sql, _ in conn.executed]
     assert any("INSERT INTO fruitsys.daily_stock_snapshots" in s for s in sqls)
     assert not any("fruitsys.stock_levels" in s for s in sqls)
+
+
+def test_postgres_store_products_vanreceptura_inactive_and_clear_etl_dq_flags() -> None:
+    conn = RecordingConnection()
+    store = PostgresStore(conn)
+
+    store.clear_etl_dq_flags()
+    assert "DELETE FROM sync_ops.dq_flags" in conn.executed[-1][0]
+    assert "source = 'fruitsys_etl'" in conn.executed[-1][0]
+
+    conn.executed.clear()
+    store.upsert_master_rows(
+        endpoint_name="termek_query",
+        scope_key="etterem=1",
+        fs_restaurant_id=1,
+        rows=[
+            {
+                "termekid": 10,
+                "nev": "Ramen",
+                "inaktiv": "Aktív",
+                "vanreceptura": "Igen",
+            },
+            {
+                "termekid": 11,
+                "nev": "Old Drink",
+                "inaktiv": "Inaktív",
+                "vanreceptura": "Nem",
+            },
+        ],
+    )
+    inserts = [(sql, params) for sql, params in conn.executed if "INSERT INTO fruitsys.products" in sql]
+    assert len(inserts) == 2
+    # params: (restaurant_id, id, name, category, vat_name, unit, price, inactive, barcode, ntak_category, has_recipe)
+    assert inserts[0][1][7] is False  # Aktív -> inactive=False
+    assert inserts[0][1][10] is True  # Igen -> has_recipe=True
+    assert inserts[1][1][7] is True   # Inaktív -> inactive=True
+    assert inserts[1][1][10] is False  # Nem -> has_recipe=False

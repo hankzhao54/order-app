@@ -64,6 +64,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional backfill end business date (YYYY-MM-DD, defaults to run date)",
     )
     sync_cmd.add_argument(
+        "--refresh-snapshot-date",
+        action="append",
+        default=None,
+        help=(
+            "Force-refresh daily_stock_snapshots via read-only keszlet.php for exact YYYY-MM-DD date(s) "
+            "(repeatable or comma-separated); preserves stock_levels and avoids duplicate dq_flags for historical dates"
+        ),
+    )
+    sync_cmd.add_argument(
         "--retry-unclosed",
         action="store_true",
         help="Retry only unclosed workdays (used by 07:00/10:00 systemd retry timer)",
@@ -186,7 +195,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "sync":
         if args.init_watermarks_from_db:
             wm_out = _run_bootstrap_watermarks(settings, dry_run=args.dry_run, parser=parser)
-            if not (args.backfill_from or args.retry_unclosed or args.only):
+            if not (args.backfill_from or args.retry_unclosed or args.only or args.refresh_snapshot_date):
                 sys.stdout.write(json.dumps(wm_out, ensure_ascii=False) + "\n")
                 return 0
 
@@ -196,10 +205,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.only
             else None
         )
+        refresh_snapshot_dates_list: list[date] = []
+        if args.refresh_snapshot_date:
+            for item in args.refresh_snapshot_date:
+                for token in str(item).split(","):
+                    cleaned = token.strip()
+                    if cleaned:
+                        try:
+                            refresh_snapshot_dates_list.append(_parse_iso_date(cleaned))
+                        except argparse.ArgumentTypeError as exc:
+                            parser.error(str(exc))
+        refresh_snapshot_dates = tuple(sorted(set(refresh_snapshot_dates_list)))
+
         options = SyncOptions(
             run_date=run_date,
             backfill_from=args.backfill_from,
             backfill_to=args.backfill_to,
+            refresh_snapshot_dates=refresh_snapshot_dates,
             retry_unclosed=args.retry_unclosed,
             dry_run=args.dry_run,
             only_stages=only_stages,

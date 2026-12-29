@@ -189,6 +189,7 @@ def parse_int(
 
 
 def parse_bool(value: Any, *, default: bool = False) -> bool:
+    """Parse Hungarian/English boolean flags (e.g. 'Igen'/'Nem', 'true'/'false', '1'/'0', 'Aktív')."""
     if value is None:
         return default
     if isinstance(value, bool):
@@ -198,11 +199,58 @@ def parse_bool(value: Any, *, default: bool = False) -> bool:
     raw = str(value).strip().lower()
     if not raw:
         return default
-    if raw in {"1", "true", "yes", "y", "igen", "lezárt", "lezart", "closed", "active"}:
+    if raw in {
+        "1",
+        "true",
+        "t",
+        "yes",
+        "y",
+        "igen",
+        "lezárt",
+        "lezart",
+        "closed",
+        "active",
+        "aktív",
+        "aktiv",
+    }:
         return True
-    if raw in {"0", "false", "no", "n", "nem", "nyitott", "open", "inactive"}:
+    if raw in {
+        "0",
+        "false",
+        "f",
+        "no",
+        "n",
+        "nem",
+        "nyitott",
+        "open",
+        "inactive",
+        "inaktív",
+        "inaktiv",
+    }:
         return False
     return default
+
+
+def parse_inactive_flag(value: Any, *, default: bool = False) -> bool:
+    """Parse FruitSys `inaktiv` / `inactive` column accurately.
+
+    In live `termek_query`, `"inaktiv": "Inaktív"` means `inactive=True`, whereas
+    `"inaktiv": "Aktív"` means `inactive=False`.
+    """
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, Decimal)):
+        return bool(value)
+    raw = str(value).strip().lower()
+    if not raw:
+        return default
+    if raw in {"inaktív", "inaktiv", "inactive"}:
+        return True
+    if raw in {"aktív", "aktiv", "active"}:
+        return False
+    return parse_bool(value, default=default)
 
 
 def parse_date(value: Any, *, required: bool = False, field_name: str = "date") -> date | None:
@@ -1308,4 +1356,72 @@ def parse_receipt(
         extra=extra,
         payload_hash=canonical_payload_hash(raw),
         raw_payload=raw,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ProductRecord:
+    """Matches real `fruitsys.products` table."""
+
+    restaurant_id: int
+    product_id: int | None
+    name: str | None
+    category: str | None
+    vat_name: str | None
+    unit: str | None
+    price: Decimal | None
+    inactive: bool
+    barcode: str | None
+    ntak_category: str | None
+    has_recipe: bool
+
+
+def parse_product(raw: dict[str, Any], *, fs_restaurant_id: int) -> ProductRecord:
+    """Parse a row from `termek_query.php` into `ProductRecord`.
+
+    Live FruitSys `termek_query` uses `"vanreceptura": "Igen"|"Nem"` for `has_recipe`
+    and `"inaktiv": "Inaktív"|"Aktív"` for `inactive`.
+    """
+    return ProductRecord(
+        restaurant_id=fs_restaurant_id,
+        product_id=parse_int(_pick(raw, "termekid", "id")),
+        name=_text(_pick(raw, "nev", "termeknev", "name")),
+        category=_text(_pick(raw, "kategoria", "kategorianev", "category")),
+        vat_name=_text(_pick(raw, "afanev", "vat_name")),
+        unit=_text(_pick(raw, "kiszerelesnev", "me", "unit")),
+        price=parse_hu_decimal(_pick(raw, "ar", "price")),
+        inactive=parse_inactive_flag(_pick(raw, "inaktiv", "inactive"), default=False),
+        barcode=_text(_pick(raw, "vonalkod", "barcode")),
+        ntak_category=_text(_pick(raw, "ntak", "ntak_category")),
+        has_recipe=parse_bool(_pick(raw, "vanreceptura", "vanrecept", "has_recipe"), default=False),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class IngredientRecord:
+    """Matches real `fruitsys.ingredients` table."""
+
+    ingredient_id: int | None
+    name: str | None
+    sku: str | None
+    group_name: str | None
+    vat_id: int | None
+    vat_name: str | None
+    ingredient_type: int | None
+    base_unit: str | None
+    has_recipe: bool
+
+
+def parse_ingredient(raw: dict[str, Any]) -> IngredientRecord:
+    """Parse a row from `alapanyag_query.php` into `IngredientRecord`."""
+    return IngredientRecord(
+        ingredient_id=parse_int(_pick(raw, "alapanyagid", "id")),
+        name=_text(_pick(raw, "nev", "alapanyagnev", "name")),
+        sku=_text(_pick(raw, "cikkszam", "sku")),
+        group_name=_text(_pick(raw, "csoportnev", "group_name")),
+        vat_id=parse_int(_pick(raw, "afaid", "vat_id")),
+        vat_name=_text(_pick(raw, "afanev", "vat_name")),
+        ingredient_type=parse_int(_pick(raw, "tipus", "type")),
+        base_unit=_text(_pick(raw, "kiszerelesnev", "me", "base_unit")),
+        has_recipe=parse_bool(_pick(raw, "vanreceptura", "vanrecept", "has_recipe"), default=False),
     )

@@ -25,3 +25,7 @@ class ParseError(FruitSysError):
 
 class ForbiddenSchemaError(FruitSysError):
     """Raised if any SQL attempts to target forbidden schemas (ordering.*, public.*, auth.*, storage.*, kitchen.*) or destructive DDL."""
+
+
+class ForbiddenEndpointError(FruitSysError):
+    """Raised if any HTTP request or discovery probe targets a blacklisted/mutating FruitSys endpoint (e.g. fogyas*.php or write/delete actions)."""
