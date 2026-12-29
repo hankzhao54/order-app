@@ -3,11 +3,12 @@ import { useSearchParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { Calendar, Info } from 'lucide-react'
 import { useI18n, type Lang } from '@/lib/i18n'
-import { huf, hufUnit, num, qtyUnit, fmtShortDate, fmtDate } from '@/lib/format'
+import { huf, hufUnit, num, qtyUnit, fmtShortDate, fmtDate, formatNumber, formatSupplierName } from '@/lib/format'
 import { Button, Card, Empty, PageHeader, Segmented, Select, Skeleton, Stat } from '@/ui/primitives'
 import * as an from '@/lib/analytics'
 import { useL, movementLabel } from './labels'
 import { issueText, severityText } from './dqText'
+import { formatAuditDetail } from './auditText'
 import { AreaChart, Columns } from './Charts'
 import { ValuationGuardrailsPanel } from './ValuationGuardrailsPanel'
 import { PriceSurgeSection } from './PriceSurgeSection'
@@ -49,7 +50,7 @@ export default function AnalyticsPage() {
       <PageHeader
         title={L('title')}
         actions={
-          <Segmented value={tab} onChange={setTab} options={[
+          <Segmented className="an-tabs-seg" value={tab} onChange={setTab} options={[
             { value: 'overview', label: L('tabOverview') }, { value: 'sales', label: L('tabSales') },
             { value: 'purchasing', label: L('tabPurchasing') }, { value: 'inventory', label: L('tabInventory') },
           ]} />
@@ -116,6 +117,10 @@ function Overview({ L, scope }: Props) {
   const o = q.data!
   const k = o.kpis
   const single = multiStore && storeId !== 'group' ? o.stores.find(s => s.restaurant_id === storeId) : null
+  const ownStoreName = !multiStore
+    ? (o.stores[0]?.store ?? scope.restaurants[0]?.restaurant_name ?? scope.warehouses[0]?.warehouse_name ?? null)
+    : null
+  const activeStoreName = single ? single.store : ownStoreName
   const useSingleFc = Boolean(single && single.food_cost_light !== undefined)
   const effPurchases = useSingleFc && single!.purchases !== undefined ? single!.purchases : k.purchases
   const effFcKpis = useSingleFc
@@ -133,15 +138,15 @@ function Overview({ L, scope }: Props) {
   const effPrevFrom = o.prev_from ?? prevFrom
   const effPrevTo = o.prev_to ?? prevTo
   const prevRangeText = effPrevFrom && effPrevTo ? formatDateRange(effPrevFrom, effPrevTo) : null
-  const scopeNote = single
-    ? L('storeNote').replace('{s}', single.store)
+  const scopeNote = activeStoreName
+    ? L('storeNote').replace('{s}', activeStoreName)
     : L('consolidatedNote').replace('{n}', String(scope.restaurants.length))
   const periodLabel = L(presetLabelKey(range))
   // Bind each segment's internal spaces with a no-break space so the label only ever
   // wraps at the " · " separators — never splitting "90 天" / "90 nap" and dropping the
   // trailing unit onto a line of its own inside the narrow KPI card.
   const bind = (s: string) => s.replace(/ /g, '\u00A0')
-  const revLabel = `${L('revenue')} · ${bind(single ? single.store : L('groupTotal'))} · ${bind(periodLabel)}`
+  const revLabel = `${L('revenue')} · ${bind(activeStoreName ?? L('groupTotal'))} · ${bind(periodLabel)}`
   const vsPrevLabel = prevRangeText ? `${L('vsPrev')} · ${bind(prevRangeText)}` : L('vsPrev')
   const sep = lang === 'zh' ? '：' : ': '
   const fcNaText = fc.naReason === 'central_kitchen' ? L('foodCostNaCk') : L('foodCostNaNeutral')
@@ -156,7 +161,7 @@ function Overview({ L, scope }: Props) {
   // (that's why it read 110 / 124). rate = storno ÷ (valid + storno). We keep the count in brackets.
   const stornoPct = (s: an.OverviewStore) => {
     const denom = s.receipts + s.storno
-    return denom > 0 ? `${Math.round((s.storno / denom) * 1000) / 10}% (${s.storno})` : '—'
+    return denom > 0 ? `${formatNumber((s.storno / denom) * 100, { maxDecimals: 1, lang })}% (${num(s.storno, 0, lang)})` : '—'
   }
 
   return (
@@ -181,17 +186,17 @@ function Overview({ L, scope }: Props) {
       <div className="stats">
         <Stat value={huf(single ? single.revenue : k.revenue)} label={revLabel} />
         <Stat tone={deltaPct == null ? 'neutral' : deltaPct >= 0 ? 'ok' : 'bad'}
-          value={deltaPct == null ? '—' : `${deltaPct > 0 ? '+' : ''}${deltaPct}%`} label={vsPrevLabel} />
-        <Stat value={num(single ? single.receipts : k.receipts)} label={L('receipts')} />
-        <Stat value={(single ? single.avg_check : k.avg_check) != null ? huf(single ? single.avg_check! : k.avg_check!) : '—'} label={L('avgCheck')} />
-        <Stat value={num(single ? single.guests : k.guests)} label={L('guests')} />
+          value={deltaPct == null ? '—' : `${deltaPct > 0 ? '+' : ''}${formatNumber(deltaPct, { maxDecimals: 1, minDecimals: 1, lang })}%`} label={vsPrevLabel} />
+        <Stat value={num(single ? single.receipts : k.receipts, 0, lang)} label={L('receipts')} />
+        <Stat value={(single ? single.avg_check : k.avg_check) != null ? huf(single ? single.avg_check! : k.avg_check!, lang) : '—'} label={L('avgCheck')} />
+        <Stat value={num(single ? single.guests : k.guests, 0, lang)} label={L('guests')} />
         <Stat tone={(single ? single.storno : k.storno_rate) ? 'warn' : 'neutral'}
-          value={single ? stornoPct(single) : k.storno_rate != null ? `${k.storno_rate}%` : '—'} label={L('stornoRate')} />
-        <Stat value={huf(effPurchases)} label={L('purchases')} />
+          value={single ? stornoPct(single) : k.storno_rate != null ? `${formatNumber(k.storno_rate, { maxDecimals: 2, minDecimals: 2, lang })}%` : '—'} label={L('stornoRate')} />
+        <Stat value={huf(effPurchases, lang)} label={L('purchases')} />
         {/* Food cost %: always computed on net revenue; non-regular stores suppress ratio & light,
             while single-day ("Yesterday") and incomplete goods-in windows suppress the traffic light. */}
         <Stat tone={fc.tone}
-          value={<span>{fc.showLight && <span className={`an-light ${fc.light}`} />}{!fc.isNotApplicable && effFcKpis.food_cost_pct != null ? `${effFcKpis.food_cost_pct}%` : '—'}</span>}
+          value={<span>{fc.showLight && <span className={`an-light ${fc.light}`} />}{!fc.isNotApplicable && effFcKpis.food_cost_pct != null ? `${formatNumber(effFcKpis.food_cost_pct, { maxDecimals: 1, minDecimals: 1, lang })}%` : '—'}</span>}
           label={foodCostLabel} />
       </div>
       {fc.isNotApplicable && (
@@ -332,7 +337,7 @@ function Purchasing({ L, lang, scope }: Props & { lang: Lang }) {
           <table className="table" style={{ marginTop: 8 }}>
             <thead><tr><th>{L('suppliers')}</th><th className="num">{L('purchases')}</th><th className="w-bar" /></tr></thead>
             <tbody>{p.suppliers.map(s => (
-              <tr key={s.supplier_name}><td>{s.supplier_name}</td><td className="num"><b>{huf(s.net)}</b></td>
+              <tr key={s.supplier_name}><td>{formatSupplierName(s.supplier_name, lang)}</td><td className="num"><b>{huf(s.net, lang)}</b></td>
                 <td><div className="bar"><div style={{ width: `${(s.net / maxSup) * 100}%` }} /></div></td></tr>
             ))}</tbody>
           </table>
@@ -513,7 +518,7 @@ function Inventory({ L, scope }: Props) {
           <table className="table" style={{ marginTop: 8 }}>
             <thead><tr><th>{L('rule')}</th><th>{L('subject')}</th><th>{L('detail')}</th><th>{L('severity')}</th></tr></thead>
             <tbody>{(audit.data?.checks ?? []).filter(c => c.severity !== 'ok').slice(0, 100).map((c, idx) => (
-              <tr key={idx}><td><b>{c.rule}</b> <span className="muted small">{L('aud' + c.rule) !== 'aud' + c.rule ? L('aud' + c.rule) : c.title}</span></td><td>{c.subject}</td><td className="muted small">{c.detail}</td>
+              <tr key={idx}><td><b>{c.rule}</b> <span className="muted small">{L('aud' + c.rule) !== 'aud' + c.rule ? L('aud' + c.rule) : c.title}</span></td><td>{c.subject}</td><td className="muted small">{formatAuditDetail(c.rule, c.detail, lang)}</td>
                 <td><span className={c.severity.startsWith('P') ? `sev-${c.severity}` : 'muted'}>
                   {(c.severity === 'P0' || c.severity === 'P1' || c.severity === 'P2') ? severityText(c.severity, lang) : c.severity}
                 </span></td></tr>
@@ -545,8 +550,10 @@ function DqCard({ r, L, lang }: { r: an.DqItem; L: (k: string) => string; lang: 
       </ul>
       {(r.qty != null || r.unit_price != null) && (
         <div className="dq-meta muted small">
-          {r.qty != null && <span>{L('bookQtyCol')}: {qtyUnit(r.qty, r.unit)}</span>}
-          {r.unit_price != null && <span>{L('unitPriceCol')}: {hufUnit(r.unit_price)}{r.unit ? `/${r.unit}` : ''}</span>}
+          {r.qty != null && <span>{L('bookQtyCol')}: {qtyUnit(r.qty, r.unit, 2, lang)}</span>}
+          {r.qty != null && r.qty <= 0
+            ? <span>{L('unitPriceCol')}: {L('unitPriceNaQty')}</span>
+            : r.unit_price != null && <span>{L('unitPriceCol')}: {hufUnit(r.unit_price, lang)}{r.unit ? `/${r.unit}` : ''}</span>}
         </div>
       )}
     </div>

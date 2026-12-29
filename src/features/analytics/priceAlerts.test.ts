@@ -96,17 +96,22 @@ describe('unit & number formatting', () => {
     expect(formatPriceUnit('2,27kg', 'en')).toBe('Ft/2,27kg')
   })
 
-  it('formats unit amounts, signed percentages, HUF deltas, and outlier ratios', () => {
-    expect(formatUnitAmount(2450)).toMatch(/^2.?450$/)
-    expect(formatUnitAmount(26.23)).toBe('26,2')
-    expect(formatSignedPct(22)).toBe('+22.0%')
-    expect(formatSignedPct(null)).toBe('—')
-    expect(formatSignedHuf(292669)).toMatch(/^\+292.?669\u00A0Ft$/)
-    expect(formatSignedHuf(-500)).toBe('−500\u00A0Ft')
-    expect(formatOutlierRatio(10)).toBe('10.0×')
-    expect(formatOutlierRatio(0.16)).toBe('0.16×')
-    expect(formatOutlierRatio(1056.43)).toBe('1056×')
-    expect(formatOutlierRatio(0.0006)).toBe('<0.01×')
+  it('formats unit amounts, signed percentages, HUF deltas, and outlier ratios per language', () => {
+    expect(formatUnitAmount(2450, 'zh')).toBe('2\u00A0450')
+    expect(formatUnitAmount(26.23, 'zh')).toBe('26.2')
+    expect(formatUnitAmount(26.23, 'en')).toBe('26.2')
+    expect(formatUnitAmount(26.23, 'hu')).toBe('26,2')
+    expect(formatSignedPct(22, 'zh')).toBe('+22.0%')
+    expect(formatSignedPct(22, 'hu')).toBe('+22,0%')
+    expect(formatSignedPct(null, 'zh')).toBe('—')
+    expect(formatSignedHuf(292669, 'zh')).toBe('+292\u00A0669\u00A0Ft')
+    expect(formatSignedHuf(-500, 'zh')).toBe('−500\u00A0Ft')
+    expect(formatOutlierRatio(10, 'zh')).toBe('10.0×')
+    expect(formatOutlierRatio(10, 'hu')).toBe('10,0×')
+    expect(formatOutlierRatio(0.16, 'zh')).toBe('0.16×')
+    expect(formatOutlierRatio(1056.43, 'zh')).toBe('1\u00A0056×')
+    expect(formatOutlierRatio(0.0006, 'zh')).toBe('<0.01×')
+    expect(formatOutlierRatio(0.0006, 'hu')).toBe('<0,01×')
   })
 })
 
@@ -122,9 +127,12 @@ describe('filtering, sorting, and summarizing alerts', () => {
     expect(sw.map(a => a.ingredient_name)).toEqual(['Chinkiang Ecet'])
   })
 
-  it('formats supplier label with old -> new only when supplier changed', () => {
-    expect(formatSupplierLabel(sampleAlerts[0])).toBe('Liroy → Panasia')
-    expect(formatSupplierLabel(sampleAlerts[1])).toBe('Yoda-Jonny Kft.')
+  it('formats supplier label with old -> new only when supplier changed and handles missing supplier', () => {
+    expect(formatSupplierLabel(sampleAlerts[0], 'zh')).toBe('Liroy → Panasia')
+    expect(formatSupplierLabel(sampleAlerts[1], 'zh')).toBe('Yoda-Jonny Kft.')
+    expect(formatSupplierLabel({ supplier_changed: false, baseline_supplier: null, last_supplier: null }, 'zh')).toBe('未填供应商')
+    expect(formatSupplierLabel({ supplier_changed: false, baseline_supplier: null, last_supplier: '—' }, 'hu')).toBe('Beszállító nincs megadva')
+    expect(formatSupplierLabel({ supplier_changed: false, baseline_supplier: null, last_supplier: '' }, 'en')).toBe('Supplier not specified')
   })
 
   it('summarizes counts and extra spend correctly', () => {
