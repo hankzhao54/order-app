@@ -33,19 +33,28 @@ export interface FoodCostDqStore {
 }
 export interface FoodCostDq {
   incomplete: boolean; stale_days: number; missing_share_threshold: number
-  window_days: number; stores: FoodCostDqStore[]
+  window_days: number; regular_warehouses?: number; stores: FoodCostDqStore[]
 }
+export type FoodCostNaReason = 'central_kitchen' | 'no_regular_purchases'
 export interface OverviewKpis {
-  revenue: number; revenue_prev: number; revenue_delta_pct: number | null
+  revenue: number; revenue_net?: number; revenue_prev: number; revenue_delta_pct: number | null
   receipts: number; avg_check: number | null; guests: number
   storno_rate: number | null; purchases: number
   food_cost_pct: number | null; food_cost_light: 'green' | 'amber' | 'red' | 'na' | 'incomplete'
-  food_cost_complete?: boolean; food_cost_single_day?: boolean; food_cost_dq?: FoodCostDq
+  food_cost_complete?: boolean; food_cost_single_day?: boolean
+  food_cost_na_reason?: FoodCostNaReason | null; food_cost_dq?: FoodCostDq
 }
 export interface OverviewStore {
-  store: string; restaurant_id: number; revenue: number; receipts: number
+  store: string; restaurant_id: number; revenue: number; revenue_net?: number; receipts: number
   storno: number; guests: number; avg_check: number | null
   revenue_prev?: number; revenue_delta_pct?: number | null
+  purchases?: number
+  food_cost_pct?: number | null
+  food_cost_light?: 'green' | 'amber' | 'red' | 'na' | 'incomplete'
+  food_cost_complete?: boolean
+  food_cost_single_day?: boolean
+  food_cost_na_reason?: FoodCostNaReason | null
+  food_cost_dq?: FoodCostDq
 }
 export interface Overview {
   from: string; to: string; prev_from?: string; prev_to?: string; window_days?: number
@@ -107,6 +116,7 @@ export interface PriceAlertMeta {
 export interface SupplierRow { supplier_name: string; net: number; docs: number }
 export interface Purchasing {
   from: string; to: string; anchor_date?: string | null
+  purchase_scope_note?: FoodCostNaReason | null
   trend: { business_month: string; net: number; docs: number }[]
   suppliers: SupplierRow[]
   alerts: PriceAlert[]

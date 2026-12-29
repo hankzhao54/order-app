@@ -121,7 +121,19 @@ function Overview({ L, scope }: Props) {
     ? (o.stores[0]?.store ?? scope.restaurants[0]?.restaurant_name ?? scope.warehouses[0]?.warehouse_name ?? null)
     : null
   const activeStoreName = single ? single.store : ownStoreName
-  const fc = getFoodCostDisplay(k, { from: o.from, to: o.to })
+  const useSingleFc = Boolean(single && single.food_cost_light !== undefined)
+  const effPurchases = useSingleFc && single!.purchases !== undefined ? single!.purchases : k.purchases
+  const effFcKpis = useSingleFc
+    ? {
+        food_cost_pct: single!.food_cost_pct ?? null,
+        food_cost_light: single!.food_cost_light!,
+        food_cost_complete: single!.food_cost_complete,
+        food_cost_single_day: single!.food_cost_single_day,
+        food_cost_na_reason: single!.food_cost_na_reason,
+        food_cost_dq: single!.food_cost_dq,
+      }
+    : k
+  const fc = getFoodCostDisplay(effFcKpis, { from: o.from, to: o.to })
   const deltaPct = single && single.revenue_delta_pct !== undefined ? single.revenue_delta_pct : k.revenue_delta_pct
   const effPrevFrom = o.prev_from ?? prevFrom
   const effPrevTo = o.prev_to ?? prevTo
@@ -136,7 +148,15 @@ function Overview({ L, scope }: Props) {
   const bind = (s: string) => s.replace(/ /g, '\u00A0')
   const revLabel = `${L('revenue')} · ${bind(activeStoreName ?? L('groupTotal'))} · ${bind(periodLabel)}`
   const vsPrevLabel = prevRangeText ? `${L('vsPrev')} · ${bind(prevRangeText)}` : L('vsPrev')
-  const foodCostLabel = fc.isSingleDay ? `${L('foodCost')} · ${bind(L('foodCostSingleDayShort'))}` : L('foodCost')
+  const sep = lang === 'zh' ? '：' : ': '
+  const fcNaText = fc.naReason === 'central_kitchen' ? L('foodCostNaCk') : L('foodCostNaNeutral')
+  const foodCostLabel = fc.isNotApplicable ? (
+    <span>{L('foodCost')} · {fcNaText}</span>
+  ) : fc.isSingleDay ? (
+    <span>{L('foodCost')} · {bind(L('foodCostSingleDayShort'))} · <span className="ps-nowrap">{L('foodCostNetBasis')}</span></span>
+  ) : (
+    <span>{L('foodCost')} · <span className="ps-nowrap">{L('foodCostNetBasis')}</span></span>
+  )
   // Storno "rate" column must be a RATE, not the raw storno count the API returns per store
   // (that's why it read 110 / 124). rate = storno ÷ (valid + storno). We keep the count in brackets.
   const stornoPct = (s: an.OverviewStore) => {
@@ -172,25 +192,31 @@ function Overview({ L, scope }: Props) {
         <Stat value={num(single ? single.guests : k.guests, 0, lang)} label={L('guests')} />
         <Stat tone={(single ? single.storno : k.storno_rate) ? 'warn' : 'neutral'}
           value={single ? stornoPct(single) : k.storno_rate != null ? `${formatNumber(k.storno_rate, { maxDecimals: 2, minDecimals: 2, lang })}%` : '—'} label={L('stornoRate')} />
-        <Stat value={huf(k.purchases, lang)} label={L('purchases')} />
-        {/* Food cost %: single-day ("Yesterday") and incomplete goods-in windows suppress the
-            traffic light and use neutral styling so missing daily deliveries never mislead. */}
+        <Stat value={huf(effPurchases, lang)} label={L('purchases')} />
+        {/* Food cost %: always computed on net revenue; non-regular stores suppress ratio & light,
+            while single-day ("Yesterday") and incomplete goods-in windows suppress the traffic light. */}
         <Stat tone={fc.tone}
-          value={<span>{fc.showLight && <span className={`an-light ${fc.light}`} />}{k.food_cost_pct != null ? `${formatNumber(k.food_cost_pct, { maxDecimals: 1, minDecimals: 1, lang })}%` : '—'}</span>}
+          value={<span>{fc.showLight && <span className={`an-light ${fc.light}`} />}{!fc.isNotApplicable && effFcKpis.food_cost_pct != null ? `${formatNumber(effFcKpis.food_cost_pct, { maxDecimals: 1, minDecimals: 1, lang })}%` : '—'}</span>}
           label={foodCostLabel} />
       </div>
-      {(fc.isSingleDay || fc.isDataIncomplete) && (
+      {fc.isNotApplicable && (
+        <p className="note note-info gap-1" style={{ marginBottom: 8 }}>
+          <span className="dot" />
+          <span><b>{L('foodCost')}</b>{sep}{fcNaText}</span>
+        </p>
+      )}
+      {!fc.isNotApplicable && (fc.isSingleDay || fc.isDataIncomplete) && (
         <p className="note note-info gap-1" style={{ marginBottom: 8 }}>
           <span className="dot" />
           <span>
             <b>{fc.isSingleDay ? L('foodCostSingleDay') : L('foodCostIncomplete')}</b>
-            {fc.isSingleDay && <>：{L('foodCostSingleDayHint')}</>}
+            {fc.isSingleDay && <>{sep}{L('foodCostSingleDayHint')}</>}
             {fc.stores.length > 0 && (
               <>
-                {fc.isSingleDay ? ' ' : '：'}
+                {fc.isSingleDay ? ' ' : sep}
                 {fc.stores.map(s =>
                   `${s.warehouse_name ?? s.warehouse_id} · ${L('lastPurchaseDoc')} ${s.last_doc ? fmtDate(s.last_doc) : '—'}`
-                ).join('；')}
+                ).join(lang === 'zh' ? '；' : '; ')}
               </>
             )}
           </span>
@@ -294,6 +320,12 @@ function Purchasing({ L, lang, scope }: Props & { lang: Lang }) {
   return (
     <>
       <RangeBar L={L} range={range} setRange={setRange} from={p.from} to={p.to} />
+      {p.purchase_scope_note && (
+        <p className="note note-info gap-1" style={{ marginBottom: 12 }}>
+          <Info size={16} />
+          <span>{L(p.purchase_scope_note === 'central_kitchen' ? 'purchScopeCk' : 'purchScopeNeutral')}</span>
+        </p>
+      )}
       <div className="an-grid cols2">
         <Card>
           <b>{L('purchTrend')}</b>
