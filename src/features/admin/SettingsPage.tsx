@@ -54,8 +54,52 @@ export default function SettingsPage() {
         <p className="note note-info">{t('settings.preview', { week: fmtDate(productionWeek(cfg)) })}</p>
         <Button variant="primary" loading={busy} onClick={save}>{t('common.save')}</Button>
       </Card>
+      <ActivityCard />
       <CompanyCard />
     </div>
+  )
+}
+
+/** Inactive-inventory threshold (days with no movement before stock is shown as inactive). */
+function ActivityCard() {
+  const { t } = useI18n()
+  const fb = useFeedback()
+  const qc = useQueryClient()
+  const [days, setDays] = useState<string>('')
+  const [loaded, setLoaded] = useState(false)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (!loaded) api.getInactiveThreshold().then(d => { setDays(String(d)); setLoaded(true) }).catch(() => setLoaded(true))
+  }, [loaded])
+  if (!loaded) return null
+  const n = Number(days)
+  const valid = Number.isInteger(n) && n >= 1 && n <= 3650
+  async function save() {
+    if (!valid) { fb.toast(t('settings.thresholdRange'), 'bad'); return }
+    setBusy(true)
+    try {
+      await api.saveInactiveThreshold(n)
+      qc.invalidateQueries({ queryKey: ['inventory', 'activity'] })
+      qc.invalidateQueries({ queryKey: ['an', 'inv'] })
+      api.logAudit('settings.inventory_activity', 'inventory_activity', { threshold_days: n })
+      fb.ok(t('common.saved'))
+    } catch (e) { fb.error(e) } finally { setBusy(false) }
+  }
+  return (
+    <Card>
+      <h3 className="card-title">{t('settings.activity')}</h3>
+      <p className="muted small">{t('settings.activityHint')}</p>
+      <div className="form-grid">
+        <Field label={t('settings.threshold')} hint={t('settings.thresholdRange')}>
+          <div className="row gap-1">
+            <Input type="number" min={1} max={3650} step={1} inputMode="numeric" value={days}
+              onChange={e => setDays(e.target.value)} style={{ maxWidth: 120 }} />
+            <span className="muted">{t('settings.thresholdUnit')}</span>
+          </div>
+        </Field>
+      </div>
+      <Button variant="primary" loading={busy} disabled={!valid} onClick={save}>{t('common.save')}</Button>
+    </Card>
   )
 }
 

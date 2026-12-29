@@ -72,10 +72,24 @@ export interface Purchasing {
 export interface WarehouseVal { warehouse_id: number; warehouse_name: string | null; value: number; lines: number; negative_lines: number }
 export interface GroupVal { group_name: string; value: number; lines: number }
 export interface MovementRow { type: string; value_net: number; docs: number }
+export interface InventoryInactiveSummary {
+  inactive_value: number; inactive_lines: number; inactive_negative_lines: number
+  active_lines: number; unknown_lines: number; negative_lines: number
+}
 export interface InventoryOverview {
   snapshot_date: string; total_value: number
   by_warehouse: WarehouseVal[]; by_group: GroupVal[]; movements: MovementRow[]
+  // 018 inactive accounting (kept separate so total_value / by_warehouse / by_group still reconcile)
+  threshold_days: number; snapshot_from: string; snapshot_days: number
+  inactive: InventoryInactiveSummary
 }
+
+export interface InactiveRow {
+  warehouse_id: number; warehouse_name: string | null; ingredient_name: string
+  group_name: string | null; unit: string | null; qty: number; value: number
+  days_inactive: number; negative: boolean
+}
+export interface InventoryInactive { total: number; total_value: number; limit: number; offset: number; rows: InactiveRow[] }
 
 export interface DqRow {
   severity: 'P0' | 'P1' | 'P2'; kind: string; entity_type: string; label: string
@@ -83,6 +97,42 @@ export interface DqRow {
   detail: Record<string, unknown>; business_date: string | null
 }
 export interface DqList { counts: Partial<Record<'P0' | 'P1' | 'P2', number>>; rows: DqRow[] }
+
+// ---- problem items board (de-duplicated + enriched; analytics.dq_items) --------------------------
+// One issue line per material-problem, with structured params so the UI writes the sentence in
+// zh/hu/en (no raw codes / English log strings ever reach the screen — see features/analytics/dqText).
+export interface DqIssue {
+  code: string                 // canonical issue key (stock_value_high | unit_price_abnormal | …)
+  severity: 'P0' | 'P1' | 'P2'
+  params: {
+    value?: number; qty?: number; unit?: string | null
+    unit_price?: number; price_unit?: string | null
+    category?: string | null; pct?: number; raw_code?: string
+  }
+}
+export interface DqItem {
+  severity: 'P0' | 'P1' | 'P2'
+  subject_type: 'material' | 'product' | 'receipt'
+  warehouse_id: number | null
+  warehouse_name: string | null
+  subject: string | null       // material / product name (null → unidentified; use `ref`)
+  identified: boolean
+  ref: string | null           // traceable key when the material could not be resolved
+  unit: string | null
+  qty: number | null
+  unit_price: number | null
+  book_value: number | null    // 账面金额 (face value, NOT an estimated loss)
+  sort_impact: number | null
+  issues: DqIssue[]
+}
+export interface DqItems {
+  snapshot_date: string | null
+  raw_count: number            // flags before de-duplication
+  dedup_count: number          // rows after de-duplication
+  unidentified_count: number
+  counts: Partial<Record<'P0' | 'P1' | 'P2', number>>
+  rows: DqItem[]
+}
 
 export interface AuditCheck { rule: string; title: string; subject: string; severity: string; detail: string }
 export interface Audit { date: string; checks: AuditCheck[] }
@@ -101,7 +151,11 @@ export const getPurchasing = (p: { from?: string; to?: string; days?: number | n
   arpc<Purchasing>('purchasing', { p_from: d(p.from), p_to: d(p.to), p_days: p.days ?? null })
 export const getInventory = (p: { all?: boolean }) =>
   arpc<InventoryOverview>('inventory_overview', { p_all: !!p.all })
+export const getInventoryInactive = (p: { all?: boolean; limit?: number; offset?: number }) =>
+  arpc<InventoryInactive>('inventory_inactive', { p_all: !!p.all, p_limit: p.limit ?? 100, p_offset: p.offset ?? 0 })
 export const getDqList = (p: { severity?: string | null }) =>
   arpc<DqList>('dq_list', { p_severity: d(p.severity) })
+export const getDqItems = (p: { severity?: string | null }) =>
+  arpc<DqItems>('dq_items', { p_severity: d(p.severity) })
 export const getAudit = (p: { date?: string }) =>
   arpc<Audit>('audit', { p_date: d(p.date) })

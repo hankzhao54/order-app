@@ -39,10 +39,28 @@ const en: Dict = {
   movements: 'Stock movements (12m, net value)', negative: 'negative lines',
   problems: 'Problem items', audit: 'Daily audit R1–R4', rule: 'Rule', subject: 'Subject', detail: 'Detail',
   severity: 'Severity', value: 'Value', kind: 'Issue', noProblems: 'No problems flagged',
+  // problem-items board (de-duplicated, readable)
+  whCol: 'Warehouse', matCol: 'Material', issueCol: 'Issue', bookQtyCol: 'Book qty', unitPriceCol: 'Unit price',
+  impactCol: 'Amount (book value)', showMore: 'Show more', unidentified: 'Unidentified material',
+  dedupNote: '{d} items ({r} flags before de-dup)', unidentNote: '{u} could not be matched to a material',
+  problemsHint: 'One row per warehouse + material; sorted by book value. “Amount” is the face value, not an estimated loss.',
   // dq kinds
   huge_unit_value: 'Sky-high line value', negative_stock: 'Negative stock',
   unit_price_suspect: 'Suspect unit price', sold_without_recipe: 'On menu, no recipe/cost', receipt_imbalance: 'Receipt does not add up',
   empty: 'No data for this range',
+  docs: 'Docs',
+  // FruitSys stock-movement doc types (raw Hungarian codes from the POS)
+  mv_atvetelezes: 'Transfer in', mv_bevetelezes: 'Goods in', mv_felfozes: 'Production',
+  mv_kivetelezes: 'Issue out', mv_selejtezes: 'Scrapping',
+  // daily-audit rule titles (R1–R4)
+  audR1: 'Revenue present per store', audR2: 'Purchase price spikes',
+  audR3: 'Stock health', audR4: 'Menu without recipe/cost',
+  // inactive inventory (018)
+  ofWhichInactive: 'of which inactive', inactiveItems: '{n} items', negLines: '{n} negative',
+  showInactive: 'Show inactive items ({n})', hideInactive: 'Hide inactive items',
+  daysNoChange: '{n}d no change', loadMore: 'Load more', inactiveNone: 'No inactive items in this scope',
+  colQty: 'Qty', colValue: 'Book value', colDays: 'No change',
+  coverageNote: 'Inactive = no document flow and no snapshot qty change for ≥ {t} days. Daily-snapshot history is {d} days; POS consumption is not in the document flows, so a few items last sold 24–89 days ago may show as inactive. Total valuation above is unchanged (includes inactive).',
 }
 
 const hu: Dict = {
@@ -76,9 +94,23 @@ const hu: Dict = {
   movements: 'Készletmozgások (12h, nettó)', negative: 'negatív sor',
   problems: 'Problémás tételek', audit: 'Napi ellenőrzés R1–R4', rule: 'Szabály', subject: 'Tárgy', detail: 'Részlet',
   severity: 'Súlyosság', value: 'Érték', kind: 'Hiba', noProblems: 'Nincs megjelölt probléma',
+  whCol: 'Raktár', matCol: 'Alapanyag', issueCol: 'Probléma', bookQtyCol: 'Könyv sz. mennyiség', unitPriceCol: 'Egységár',
+  impactCol: 'Összeg (könyv szerinti)', showMore: 'Továbbiak', unidentified: 'Nem azonosított alapanyag',
+  dedupNote: '{d} tétel ({r} jelzés deduplikálás előtt)', unidentNote: '{u} nem párosítható alapanyaghoz',
+  problemsHint: 'Soronként egy raktár + alapanyag; könyv szerinti érték szerint rendezve. Az „Összeg” a könyv szerinti érték, nem becsült veszteség.',
   huge_unit_value: 'Irreális soron érték', negative_stock: 'Negatív készlet',
   unit_price_suspect: 'Gyanús egységár', sold_without_recipe: 'Menün, recept/költség nélkül', receipt_imbalance: 'Nyugta nem stimmel',
   empty: 'Nincs adat ebben az időszakban',
+  docs: 'Bizonylat',
+  mv_atvetelezes: 'Átvételezés', mv_bevetelezes: 'Bevételezés', mv_felfozes: 'Felfőzés',
+  mv_kivetelezes: 'Kivételezés', mv_selejtezes: 'Selejtezés',
+  audR1: 'Van-e bevétel üzletenként', audR2: 'Beszerzési ár-kiugrás',
+  audR3: 'Készlet állapota', audR4: 'Menü recept/költség nélkül',
+  ofWhichInactive: 'ebből inaktív', inactiveItems: '{n} tétel', negLines: '{n} negatív',
+  showInactive: 'Inaktív tételek ({n})', hideInactive: 'Inaktív tételek elrejtése',
+  daysNoChange: '{n} napja nincs mozgás', loadMore: 'Több', inactiveNone: 'Nincs inaktív tétel ebben a körben',
+  colQty: 'Menny.', colValue: 'Könyv szerinti érték', colDays: 'Nincs mozgás',
+  coverageNote: 'Inaktív = nincs bizonylatmozgás és nincs készletváltozás a pillanatképben ≥ {t} napja. A napi pillanatkép-előzmény {d} nap; a POS-fogyás nincs a bizonylatokban, ezért néhány, 24–89 napja utoljára eladott tétel inaktívnak látszhat. A fenti összérték változatlan (az inaktívat is tartalmazza).',
 }
 
 const zh: Dict = {
@@ -112,9 +144,23 @@ const zh: Dict = {
   movements: '库存变动（12月·净值）', negative: '负库存行',
   problems: '问题物料清单', audit: '每日审计 R1–R4', rule: '规则', subject: '对象', detail: '详情',
   severity: '等级', value: '金额/数量', kind: '问题', noProblems: '未发现问题',
+  whCol: '仓库', matCol: '物料', issueCol: '问题', bookQtyCol: '账面数量', unitPriceCol: '单价',
+  impactCol: '影响金额（账面）', showMore: '加载更多', unidentified: '未能识别物料',
+  dedupNote: '共 {d} 项（去重前 {r} 条）', unidentNote: '其中 {u} 条未能关联到物料',
+  problemsHint: '每个仓库＋物料合并为一行，按账面金额从高到低排序。「影响金额」为账面金额，并非估计损失。',
   huge_unit_value: '单行天价估值', negative_stock: '负库存',
   unit_price_suspect: '可疑单价（疑单位错配）', sold_without_recipe: '在售缺配方/成本', receipt_imbalance: '小票金额不平',
   empty: '该区间暂无数据',
+  docs: '单据数',
+  mv_atvetelezes: '调入入库', mv_bevetelezes: '进货入库', mv_felfozes: '加工生产',
+  mv_kivetelezes: '出库领用', mv_selejtezes: '报废',
+  audR1: '各店是否有营收', audR2: '采购价格异常上涨',
+  audR3: '库存健康度', audR4: '在售菜品缺配方/成本',
+  ofWhichInactive: '其中不活跃', inactiveItems: '{n} 项', negLines: '{n} 条负库存',
+  showInactive: '显示不活跃明细（{n}）', hideInactive: '收起不活跃明细',
+  daysNoChange: '{n} 天无变动', loadMore: '加载更多', inactiveNone: '该范围内没有不活跃条目',
+  colQty: '数量', colValue: '账面估值', colDays: '无变动',
+  coverageNote: '不活跃 = 距今 ≥ {t} 天既无单据流水、也无快照数量变化。每日快照历史为 {d} 天；POS 售卖消耗未进单据流水，因此少数 24–89 天前最后售出的条目可能被显示为不活跃。上方总估值口径不变（含不活跃）。',
 }
 
 export const ANALYTICS_DICTS: Record<Lang, Dict> = { en, hu, zh }
@@ -124,3 +170,9 @@ export function useL(lang: Lang) {
   return (k: string) => dict[k] ?? en[k] ?? k
 }
 export type L = (k: string) => string
+
+/** Readable label for a raw FruitSys stock-movement doc type; unknown codes fall back to the raw code. */
+export function movementLabel(lang: Lang, type: string): string {
+  const dict = ANALYTICS_DICTS[lang] ?? en
+  return dict[`mv_${type}`] ?? en[`mv_${type}`] ?? type
+}

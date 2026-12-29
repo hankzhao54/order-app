@@ -1,6 +1,8 @@
 import { forwardRef, type ButtonHTMLAttributes, type HTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react'
 import { Loader2, Minus, Plus } from 'lucide-react'
 import type { Tone } from '@/lib/status'
+import { useT } from '@/lib/i18n'
+import { humanizeError } from '@/lib/errors'
 
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'ok' | 'warn'
 type Size = 'sm' | 'md' | 'lg'
@@ -172,6 +174,7 @@ export function Stat({ value, label, tone = 'neutral' }: { value: ReactNode; lab
 }
 
 export function ErrorNote({ error }: { error: unknown }) {
+  const t = useT()
   if (!error) return null
-  return <div className="note note-bad" role="alert">{(error as Error).message ?? String(error)}</div>
+  return <div className="note note-bad" role="alert">{humanizeError(error, t)}</div>
 }

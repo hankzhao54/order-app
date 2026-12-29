@@ -251,7 +251,7 @@ function Prices({ item }: { item: CatalogItem }) {
                 <td>{fmtDate(p.effective_date)}</td>
                 <td>{p.supplier?.name || '—'}</td>
                 <td className="num">{num(p.price)} {p.currency}{p.pack_qty ? ` / ${num(p.pack_qty)} ${p.pack_unit || ''}` : ''}</td>
-                <td className="num">{p.pack_qty ? `${(Number(p.price) / Number(p.pack_qty)).toFixed(1)} / ${p.pack_unit || t('common.unit')}` : '—'}</td>
+                <td className="num">{Number(p.pack_qty) > 0 ? `${hufUnit(Number(p.price) / Number(p.pack_qty))} / ${p.pack_unit || t('common.unit')}` : '—'}</td>
                 <td><Button size="sm" variant="ghost" aria-label={t('common.remove')} icon={<Trash2 size={14} />} loading={isBusy(p.id)} onClick={() => run(() => api.deletePrice(p.id), { id: p.id })} /></td>
               </tr>
             ))}
