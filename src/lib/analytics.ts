@@ -23,7 +23,7 @@ export interface ScopeWarehouse {
 }
 export interface ScopeRestaurant { fruitsys_restaurant_id: number; restaurant_name: string }
 export interface ScopeInfo {
-  is_admin: boolean; min_date: string; max_date: string
+  is_admin: boolean; min_date: string; max_date: string; latest_complete_date?: string
   warehouses: ScopeWarehouse[]; restaurants: ScopeRestaurant[]
 }
 
@@ -40,13 +40,17 @@ export interface OverviewKpis {
   receipts: number; avg_check: number | null; guests: number
   storno_rate: number | null; purchases: number
   food_cost_pct: number | null; food_cost_light: 'green' | 'amber' | 'red' | 'na' | 'incomplete'
-  food_cost_complete: boolean; food_cost_dq: FoodCostDq
+  food_cost_complete?: boolean; food_cost_single_day?: boolean; food_cost_dq?: FoodCostDq
 }
 export interface OverviewStore {
   store: string; restaurant_id: number; revenue: number; receipts: number
   storno: number; guests: number; avg_check: number | null
+  revenue_prev?: number; revenue_delta_pct?: number | null
 }
-export interface Overview { from: string; to: string; net: boolean; kpis: OverviewKpis; stores: OverviewStore[] }
+export interface Overview {
+  from: string; to: string; prev_from?: string; prev_to?: string; window_days?: number
+  net: boolean; kpis: OverviewKpis; stores: OverviewStore[]
+}
 
 export interface TrendPoint { bucket: string; revenue: number; receipts: number; guests: number }
 export interface SalesTrend { from: string; to: string; bucket: string; series: TrendPoint[] }
@@ -135,16 +139,16 @@ export interface Audit { date: string; checks: AuditCheck[] }
 
 // ---- calls ---------------------------------------------------------------------------------------
 export const getScopeInfo = () => arpc<ScopeInfo>('scope_info')
-export const getOverview = (p: { from?: string; to?: string; net: boolean }) =>
-  arpc<Overview>('overview', { p_from: d(p.from), p_to: d(p.to), p_net: p.net })
-export const getSalesTrend = (p: { from?: string; to?: string; bucket: string; net: boolean }) =>
-  arpc<SalesTrend>('sales_trend', { p_from: d(p.from), p_to: d(p.to), p_bucket: p.bucket, p_net: p.net })
-export const getTopItems = (p: { from?: string; to?: string; limit?: number }) =>
-  arpc<{ from: string; to: string; items: TopItem[] }>('top_items', { p_from: d(p.from), p_to: d(p.to), p_limit: p.limit ?? 20 })
-export const getHourly = (p: { from?: string; to?: string }) =>
-  arpc<{ from: string; to: string; hours: HourPoint[] }>('hourly', { p_from: d(p.from), p_to: d(p.to) })
-export const getPurchasing = (p: { from?: string; to?: string }) =>
-  arpc<Purchasing>('purchasing', { p_from: d(p.from), p_to: d(p.to) })
+export const getOverview = (p: { from?: string; to?: string; net: boolean; days?: number | null }) =>
+  arpc<Overview>('overview', { p_from: d(p.from), p_to: d(p.to), p_net: p.net, p_days: p.days ?? null })
+export const getSalesTrend = (p: { from?: string; to?: string; bucket: string; net: boolean; days?: number | null }) =>
+  arpc<SalesTrend>('sales_trend', { p_from: d(p.from), p_to: d(p.to), p_bucket: p.bucket, p_net: p.net, p_days: p.days ?? null })
+export const getTopItems = (p: { from?: string; to?: string; limit?: number; days?: number | null }) =>
+  arpc<{ from: string; to: string; items: TopItem[] }>('top_items', { p_from: d(p.from), p_to: d(p.to), p_limit: p.limit ?? 20, p_days: p.days ?? null })
+export const getHourly = (p: { from?: string; to?: string; days?: number | null }) =>
+  arpc<{ from: string; to: string; hours: HourPoint[] }>('hourly', { p_from: d(p.from), p_to: d(p.to), p_days: p.days ?? null })
+export const getPurchasing = (p: { from?: string; to?: string; days?: number | null }) =>
+  arpc<Purchasing>('purchasing', { p_from: d(p.from), p_to: d(p.to), p_days: p.days ?? null })
 export const getInventory = (p: { all?: boolean }) =>
   arpc<InventoryOverview>('inventory_overview', { p_all: !!p.all })
 export const getInventoryInactive = (p: { all?: boolean; limit?: number; offset?: number }) =>
