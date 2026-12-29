@@ -71,6 +71,42 @@ export interface DqRow {
 }
 export interface DqList { counts: Partial<Record<'P0' | 'P1' | 'P2', number>>; rows: DqRow[] }
 
+// ---- problem items board (de-duplicated + enriched; analytics.dq_items) --------------------------
+// One issue line per material-problem, with structured params so the UI writes the sentence in
+// zh/hu/en (no raw codes / English log strings ever reach the screen — see features/analytics/dqText).
+export interface DqIssue {
+  code: string                 // canonical issue key (stock_value_high | unit_price_abnormal | …)
+  severity: 'P0' | 'P1' | 'P2'
+  params: {
+    value?: number; qty?: number; unit?: string | null
+    unit_price?: number; price_unit?: string | null
+    category?: string | null; pct?: number; raw_code?: string
+  }
+}
+export interface DqItem {
+  severity: 'P0' | 'P1' | 'P2'
+  subject_type: 'material' | 'product' | 'receipt'
+  warehouse_id: number | null
+  warehouse_name: string | null
+  subject: string | null       // material / product name (null → unidentified; use `ref`)
+  identified: boolean
+  ref: string | null           // traceable key when the material could not be resolved
+  unit: string | null
+  qty: number | null
+  unit_price: number | null
+  book_value: number | null    // 账面金额 (face value, NOT an estimated loss)
+  sort_impact: number | null
+  issues: DqIssue[]
+}
+export interface DqItems {
+  snapshot_date: string | null
+  raw_count: number            // flags before de-duplication
+  dedup_count: number          // rows after de-duplication
+  unidentified_count: number
+  counts: Partial<Record<'P0' | 'P1' | 'P2', number>>
+  rows: DqItem[]
+}
+
 export interface AuditCheck { rule: string; title: string; subject: string; severity: string; detail: string }
 export interface Audit { date: string; checks: AuditCheck[] }
 
@@ -90,5 +126,7 @@ export const getInventory = (p: { all?: boolean }) =>
   arpc<InventoryOverview>('inventory_overview', { p_all: !!p.all })
 export const getDqList = (p: { severity?: string | null }) =>
   arpc<DqList>('dq_list', { p_severity: d(p.severity) })
+export const getDqItems = (p: { severity?: string | null }) =>
+  arpc<DqItems>('dq_items', { p_severity: d(p.severity) })
 export const getAudit = (p: { date?: string }) =>
   arpc<Audit>('audit', { p_date: d(p.date) })
