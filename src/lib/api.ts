@@ -34,6 +34,13 @@ async function rpc<K extends keyof Fns>(fn: K, args?: Fns[K]['Args']): Promise<F
   return data as Fns[K]['Returns']
 }
 
+/** RPC wrapper for functions not (yet) in the generated types (e.g. 018 inactive-inventory). */
+async function rpcU<T>(fn: string, args?: Record<string, unknown>): Promise<T> {
+  const { data, error } = await (supabase.rpc as unknown as (f: string, a?: unknown) => Promise<{ data: unknown; error: { message: string; code?: string } | null }>)(fn, args)
+  fail(error)
+  return data as T
+}
+
 // ---- reference data ---------------------------------------------------------
 
 export async function listLocations(opts: { includeInactive?: boolean } = {}): Promise<Location[]> {
@@ -335,6 +342,36 @@ export async function listAllStock() {
   fail(error)
   return (data ?? []).map(r => ({ ...r, qty: Number(r.qty) }))
 }
+
+// ---- inactive-inventory (018) -------------------------------------------------------------------
+// Derived server-side from ordering.stock_moves; the status is never stored, so a new movement
+// flips an item back to active immediately. "determinable=false" = no movement record at all
+// (shown by default, never auto-hidden). days_inactive / is_inactive use the configured threshold.
+export interface StockActivity {
+  location_id: string; catalog_item_id: string; last_change: string | null
+  determinable: boolean; days_inactive: number | null; is_inactive: boolean
+}
+/** Per (location,item) activity; omit locId for every location the caller may see. */
+export const listStockActivity = (locId?: string | null) =>
+  rpcU<StockActivity[]>('stock_activity', { p_loc: locId ?? null })
+
+const ACTIVITY_KEY = 'inventory_activity'
+const DEFAULT_THRESHOLD = 90
+export async function getInactiveThreshold(): Promise<number> {
+  const { data, error } = await supabase.from('app_settings').select('value').eq('key', ACTIVITY_KEY).maybeSingle()
+  fail(error)
+  const v = (data?.value as { threshold_days?: number } | null)?.threshold_days
+  return typeof v === 'number' && Number.isFinite(v) && v >= 1 ? Math.round(v) : DEFAULT_THRESHOLD
+}
+export async function saveInactiveThreshold(days: number) {
+  const { error } = await supabase.from('app_settings')
+    .upsert({ key: ACTIVITY_KEY, value: { threshold_days: Math.round(days) } as unknown as Json, updated_at: new Date().toISOString() })
+  fail(error)
+}
+
+export interface UncountedPreview { uncounted: number; inactive_protected: number; would_zero: number }
+export const stocktakeUncountedPreview = (id: string) =>
+  rpcU<UncountedPreview>('stocktake_uncounted_preview', { p_id: id })
 
 export async function listExpiringBatches() {
   const { data, error } = await supabase.from('stock_batches')

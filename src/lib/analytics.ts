@@ -59,10 +59,24 @@ export interface Purchasing {
 export interface WarehouseVal { warehouse_id: number; warehouse_name: string | null; value: number; lines: number; negative_lines: number }
 export interface GroupVal { group_name: string; value: number; lines: number }
 export interface MovementRow { type: string; value_net: number; docs: number }
+export interface InventoryInactiveSummary {
+  inactive_value: number; inactive_lines: number; inactive_negative_lines: number
+  active_lines: number; unknown_lines: number; negative_lines: number
+}
 export interface InventoryOverview {
   snapshot_date: string; total_value: number
   by_warehouse: WarehouseVal[]; by_group: GroupVal[]; movements: MovementRow[]
+  // 018 inactive accounting (kept separate so total_value / by_warehouse / by_group still reconcile)
+  threshold_days: number; snapshot_from: string; snapshot_days: number
+  inactive: InventoryInactiveSummary
 }
+
+export interface InactiveRow {
+  warehouse_id: number; warehouse_name: string | null; ingredient_name: string
+  group_name: string | null; unit: string | null; qty: number; value: number
+  days_inactive: number; negative: boolean
+}
+export interface InventoryInactive { total: number; total_value: number; limit: number; offset: number; rows: InactiveRow[] }
 
 export interface DqRow {
   severity: 'P0' | 'P1' | 'P2'; kind: string; entity_type: string; label: string
@@ -88,6 +102,8 @@ export const getPurchasing = (p: { from?: string; to?: string }) =>
   arpc<Purchasing>('purchasing', { p_from: d(p.from), p_to: d(p.to) })
 export const getInventory = (p: { all?: boolean }) =>
   arpc<InventoryOverview>('inventory_overview', { p_all: !!p.all })
+export const getInventoryInactive = (p: { all?: boolean; limit?: number; offset?: number }) =>
+  arpc<InventoryInactive>('inventory_inactive', { p_all: !!p.all, p_limit: p.limit ?? 100, p_offset: p.offset ?? 0 })
 export const getDqList = (p: { severity?: string | null }) =>
   arpc<DqList>('dq_list', { p_severity: d(p.severity) })
 export const getAudit = (p: { date?: string }) =>

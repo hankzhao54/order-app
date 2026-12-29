@@ -10,8 +10,13 @@ type Fns = Database['ordering']['Functions']
 export type KitchenTicket = Database['ordering']['Tables']['kitchen_tickets']['Row']
 export type QueueRow = Fns['kitchen_production_queue']['Returns'][number]
 export type KitchenCatalogRow = Fns['kitchen_catalog']['Returns'][number]
-export type KitchenStockRow = Fns['kitchen_stock']['Returns'][number]
-export type KitchenStocktakeLine = Fns['kitchen_stocktake_lines']['Returns'][number]
+// 018 added the derived-activity columns; the generated types are not regenerated here, so the
+// inactive-inventory shape is declared explicitly (and the RPC results are cast to it below).
+export interface InactiveFields {
+  last_change: string | null; determinable: boolean; days_inactive: number | null; is_inactive: boolean
+}
+export type KitchenStockRow = Fns['kitchen_stock']['Returns'][number] & InactiveFields
+export type KitchenStocktakeLine = Fns['kitchen_stocktake_lines']['Returns'][number] & InactiveFields
 
 class ApiError extends Error { code?: string; constructor(m: string, c?: string) { super(m); this.code = c } }
 function fail(e: { message: string; code?: string } | null): void { if (e) throw new ApiError(e.message, e.code) }
@@ -22,10 +27,10 @@ async function rpc<K extends keyof Fns>(fn: K, args?: Fns[K]['Args']): Promise<F
 }
 
 export const kitchenCatalog = () => rpc('kitchen_catalog')
-export const kitchenStock = () => rpc('kitchen_stock')
+export const kitchenStock = async () => (await rpc('kitchen_stock')) as unknown as KitchenStockRow[]
 export const productionQueue = () => rpc('kitchen_production_queue')
 export const openStocktake = () => rpc('kitchen_open_stocktake')
-export const stocktakeLines = (id: string) => rpc('kitchen_stocktake_lines', { p_id: id })
+export const stocktakeLines = async (id: string) => (await rpc('kitchen_stocktake_lines', { p_id: id })) as unknown as KitchenStocktakeLine[]
 
 /** Produce (mark done + stock-in + batch code + ticket) in one idempotent call. */
 export async function produceTicket(token: string, item: string, qty: number, rows?: { id: string; fulfilled: number }[]): Promise<KitchenTicket> {
