@@ -39,6 +39,13 @@ const en: Dict = {
   huge_unit_value: 'Sky-high line value', negative_stock: 'Negative stock',
   unit_price_suspect: 'Suspect unit price', sold_without_recipe: 'On menu, no recipe/cost', receipt_imbalance: 'Receipt does not add up',
   empty: 'No data for this range',
+  docs: 'Docs',
+  // FruitSys stock-movement doc types (raw Hungarian codes from the POS)
+  mv_atvetelezes: 'Transfer in', mv_bevetelezes: 'Goods in', mv_felfozes: 'Production',
+  mv_kivetelezes: 'Issue out', mv_selejtezes: 'Scrapping',
+  // daily-audit rule titles (R1–R4)
+  audR1: 'Revenue present per store', audR2: 'Purchase price spikes',
+  audR3: 'Stock health', audR4: 'Menu without recipe/cost',
 }
 
 const hu: Dict = {
@@ -70,6 +77,11 @@ const hu: Dict = {
   huge_unit_value: 'Irreális soron érték', negative_stock: 'Negatív készlet',
   unit_price_suspect: 'Gyanús egységár', sold_without_recipe: 'Menün, recept/költség nélkül', receipt_imbalance: 'Nyugta nem stimmel',
   empty: 'Nincs adat ebben az időszakban',
+  docs: 'Bizonylat',
+  mv_atvetelezes: 'Átvételezés', mv_bevetelezes: 'Bevételezés', mv_felfozes: 'Felfőzés',
+  mv_kivetelezes: 'Kivételezés', mv_selejtezes: 'Selejtezés',
+  audR1: 'Van-e bevétel üzletenként', audR2: 'Beszerzési ár-kiugrás',
+  audR3: 'Készlet állapota', audR4: 'Menü recept/költség nélkül',
 }
 
 const zh: Dict = {
@@ -101,6 +113,11 @@ const zh: Dict = {
   huge_unit_value: '单行天价估值', negative_stock: '负库存',
   unit_price_suspect: '可疑单价（疑单位错配）', sold_without_recipe: '在售缺配方/成本', receipt_imbalance: '小票金额不平',
   empty: '该区间暂无数据',
+  docs: '单据数',
+  mv_atvetelezes: '调入入库', mv_bevetelezes: '进货入库', mv_felfozes: '加工生产',
+  mv_kivetelezes: '出库领用', mv_selejtezes: '报废',
+  audR1: '各店是否有营收', audR2: '采购价格异常上涨',
+  audR3: '库存健康度', audR4: '在售菜品缺配方/成本',
 }
 
 const DICTS: Record<Lang, Dict> = { en, hu, zh }
@@ -110,3 +127,9 @@ export function useL(lang: Lang) {
   return (k: string) => dict[k] ?? en[k] ?? k
 }
 export type L = (k: string) => string
+
+/** Readable label for a raw FruitSys stock-movement doc type; unknown codes fall back to the raw code. */
+export function movementLabel(lang: Lang, type: string): string {
+  const dict = DICTS[lang] ?? en
+  return dict[`mv_${type}`] ?? en[`mv_${type}`] ?? type
+}

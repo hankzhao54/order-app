@@ -106,6 +106,18 @@ export const zh: Record<MessageKey, string> = {
   'norole.title': '暂无权限',
   'norole.body': '你已登录为 {email}，但这个账号还没有分配订货系统的角色。请联系管理员设置。',
 
+  'err.generic': '操作未能完成，请重试；若仍失败请联系管理员。',
+  'err.duplicate': '该记录已存在。',
+  'err.referenced': '仍被其他记录引用，请先处理相关记录。',
+  'err.required': '缺少必填项。',
+  'err.check': '有数值超出允许范围。',
+  'err.not_allowed': '你没有权限执行此操作（或不在你的门店范围内）。',
+  'err.conflict': '数据刚被他人修改，请刷新后重试。',
+  'err.no_stock': '库存不足。',
+  'err.network': '网络或服务暂时不可用，请稍后重试。',
+  'err.auth_invalid': '用户名或密码不正确。',
+  'err.auth_generic': '登录失败，请重试。',
+
   'order.title': '订货',
   'order.tabNew': '新订单',
   'order.tabMine': '本店订单',

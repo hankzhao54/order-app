@@ -109,6 +109,19 @@ export const en = {
   'norole.title': 'No access yet',
   'norole.body': 'You are signed in as {email}, but this account has no role in the ordering system. Ask an admin to set it up.',
 
+  // backend error messages — humanised (raw Postgres/log text goes to the console only)
+  'err.generic': 'Could not complete the action. Please try again; if it keeps failing, contact an admin.',
+  'err.duplicate': 'This already exists.',
+  'err.referenced': 'Still used by other records — remove those first.',
+  'err.required': 'A required field is missing.',
+  'err.check': 'A value is out of the allowed range.',
+  'err.not_allowed': 'You are not allowed to do this (or it is outside your store).',
+  'err.conflict': 'Someone else just changed this — reload and try again.',
+  'err.no_stock': 'Not enough stock for this.',
+  'err.network': 'Network or service is briefly unavailable — please try again shortly.',
+  'err.auth_invalid': 'Wrong username or password.',
+  'err.auth_generic': 'Sign-in failed — please try again.',
+
   // order page
   'order.title': 'Order',
   'order.tabNew': 'New order',

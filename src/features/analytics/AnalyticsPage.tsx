@@ -6,7 +6,7 @@ import { useI18n, type Lang } from '@/lib/i18n'
 import { huf, hufUnit, num, qtyUnit, fmtShortDate } from '@/lib/format'
 import { Card, Empty, PageHeader, Segmented, Select, Skeleton, Stat } from '@/ui/primitives'
 import * as an from '@/lib/analytics'
-import { useL } from './labels'
+import { useL, movementLabel } from './labels'
 import { issueText, severityText } from './dqText'
 import { AreaChart, Columns } from './Charts'
 
@@ -327,9 +327,9 @@ function Inventory({ L, scope }: Props) {
       <Card style={{ marginTop: 14 }}>
         <b>{L('movements')}</b>
         <table className="table" style={{ marginTop: 8 }}>
-          <thead><tr><th>{L('kind')}</th><th className="num">{L('value')}</th><th className="num">docs</th></tr></thead>
+          <thead><tr><th>{L('kind')}</th><th className="num">{L('value')}</th><th className="num">{L('docs')}</th></tr></thead>
           <tbody>{i.movements.map(m => (
-            <tr key={m.type}><td>{m.type}</td><td className="num">{huf(m.value_net)}</td><td className="num">{num(m.docs)}</td></tr>
+            <tr key={m.type}><td>{movementLabel(lang, m.type)}</td><td className="num">{huf(m.value_net)}</td><td className="num">{num(m.docs)}</td></tr>
           ))}</tbody>
         </table>
       </Card>
@@ -375,7 +375,7 @@ function Inventory({ L, scope }: Props) {
           <table className="table" style={{ marginTop: 8 }}>
             <thead><tr><th>{L('rule')}</th><th>{L('subject')}</th><th>{L('detail')}</th><th>{L('severity')}</th></tr></thead>
             <tbody>{(audit.data?.checks ?? []).filter(c => c.severity !== 'ok').slice(0, 100).map((c, idx) => (
-              <tr key={idx}><td><b>{c.rule}</b> <span className="muted small">{c.title}</span></td><td>{c.subject}</td><td className="muted small">{c.detail}</td>
+              <tr key={idx}><td><b>{c.rule}</b> <span className="muted small">{L('aud' + c.rule) !== 'aud' + c.rule ? L('aud' + c.rule) : c.title}</span></td><td>{c.subject}</td><td className="muted small">{c.detail}</td>
                 <td><span className={c.severity.startsWith('P') ? `sev-${c.severity}` : 'muted'}>
                   {(c.severity === 'P0' || c.severity === 'P1' || c.severity === 'P2') ? severityText(c.severity, lang) : c.severity}
                 </span></td></tr>

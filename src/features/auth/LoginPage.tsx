@@ -5,6 +5,7 @@ import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/lib/auth'
 import { toLoginEmail } from '@/lib/username'
 import { LANGS, useI18n } from '@/lib/i18n'
+import { humanizeAuthError } from '@/lib/errors'
 import { Button, Input } from '@/ui/primitives'
 
 export function LoginPage() {
@@ -24,7 +25,7 @@ export function LoginPage() {
     setErr(''); setBusy(true)
     const { error } = await supabase.auth.signInWithPassword({ email: toLoginEmail(name), password: pw })
     setBusy(false)
-    if (error) setErr(error.message === 'Invalid login credentials' ? t('login.invalid') : error.message)
+    if (error) setErr(humanizeAuthError(error, t))
   }
 
   return (

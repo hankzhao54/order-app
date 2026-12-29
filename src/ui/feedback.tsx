@@ -3,6 +3,7 @@ import { CheckCircle2, AlertCircle, Info } from 'lucide-react'
 import { Sheet } from './Sheet'
 import { Button, Input } from './primitives'
 import { useT } from '@/lib/i18n'
+import { humanizeError } from '@/lib/errors'
 
 // ---- toasts --------------------------------------------------------------------
 type ToastKind = 'ok' | 'bad' | 'info'
@@ -44,7 +45,7 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
     setTimeout(() => setToasts(ts => ts.filter(x => x.id !== id)), kind === 'bad' ? 7000 : 3500)
   }, [])
   const ok = useCallback((text: string) => toast(text, 'ok'), [toast])
-  const error = useCallback((e: unknown) => toast((e as Error)?.message || String(e), 'bad'), [toast])
+  const error = useCallback((e: unknown) => toast(humanizeError(e, t), 'bad'), [toast, t])
   const confirm = useCallback((o: ConfirmOpts) => new Promise<boolean>(resolve => setDialog({ kind: 'confirm', o, resolve })), [])
   const prompt = useCallback((o: PromptOpts) => new Promise<string | null>(resolve => {
     setText(o.initial ?? '')

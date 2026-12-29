@@ -106,6 +106,18 @@ export const hu: Record<MessageKey, string> = {
   'norole.title': 'Még nincs hozzáférésed',
   'norole.body': 'Be vagy jelentkezve ({email}), de ennek a fióknak nincs szerepköre a rendelési rendszerben. Kérd meg az admint, hogy állítsa be.',
 
+  'err.generic': 'A művelet nem sikerült. Próbáld újra; ha továbbra sem megy, szólj az adminnak.',
+  'err.duplicate': 'Ez már létezik.',
+  'err.referenced': 'Még más tételek használják — előbb azokat rendezd.',
+  'err.required': 'Hiányzik egy kötelező mező.',
+  'err.check': 'Egy érték a megengedett tartományon kívül esik.',
+  'err.not_allowed': 'Ehhez nincs jogosultságod (vagy nem a te üzletedhez tartozik).',
+  'err.conflict': 'Valaki más épp módosította — tölts újra és próbáld meg ismét.',
+  'err.no_stock': 'Nincs ehhez elég készlet.',
+  'err.network': 'A hálózat vagy a szolgáltatás átmenetileg nem elérhető — próbáld újra kicsit később.',
+  'err.auth_invalid': 'Hibás felhasználónév vagy jelszó.',
+  'err.auth_generic': 'A bejelentkezés nem sikerült — próbáld újra.',
+
   'order.title': 'Rendelés',
   'order.tabNew': 'Új rendelés',
   'order.tabMine': 'Rendeléseink',
