@@ -4,6 +4,45 @@ export type Json = string | number | boolean | null | { [key: string]: Json | un
 export type Database = {
   ordering: {
     Tables: {
+      kitchen_tickets: {
+        Row: {
+          id: string
+          client_token: string
+          batch_code: string
+          location_id: string
+          catalog_item_id: string | null
+          item_name_snapshot: string
+          unit_snapshot: string | null
+          qty: number
+          order_item_ids: string[]
+          stock_batch_id: string | null
+          produced_on: string
+          expires_on: string | null
+          shelf_life_days: number | null
+          print_status: string
+          print_attempts: number
+          last_printed_at: string | null
+          printed_by: string | null
+          printed_by_name: string | null
+          produced_by: string | null
+          produced_by_name: string | null
+          note: string | null
+          created_at: string
+        }
+        Insert: {
+          client_token: string
+          batch_code: string
+          location_id: string
+          item_name_snapshot: string
+          qty: number
+        }
+        Update: {
+          print_status?: string
+          print_attempts?: number
+        }
+        Relationships: [
+        ]
+      }
       app_settings: {
         Row: {
           key: string
@@ -1446,6 +1485,88 @@ export type Database = {
           p_loc: string
         }
         Returns: boolean
+      }
+      kitchen_produce_ticket: {
+        Args: {
+          p_token: string
+          p_item: string
+          p_qty: number
+          p_rows?: Json
+        }
+        Returns: Json
+      }
+      kitchen_ticket_record_print: {
+        Args: {
+          p_ticket: string
+          p_outcome: string
+        }
+        Returns: Json
+      }
+      kitchen_catalog: {
+        Args: never
+        Returns: {
+          id: string
+          name_en: string
+          name_hu: string | null
+          order_unit: string | null
+          stock_unit: string | null
+          batch_yield_qty: number | null
+          batch_yield_unit: string | null
+          shelf_life_days: number | null
+          kind: string
+          default_fulfillment: Database["ordering"]["Enums"]["fulfillment_type"] | null
+          recipe_ref: string | null
+          is_active: boolean
+        }[]
+      }
+      kitchen_stock: {
+        Args: never
+        Returns: {
+          catalog_item_id: string
+          name_en: string
+          name_hu: string | null
+          stock_unit: string | null
+          qty: number
+          updated_at: string
+          earliest_expiry: string | null
+        }[]
+      }
+      kitchen_production_queue: {
+        Args: never
+        Returns: {
+          order_item_id: string
+          catalog_item_id: string | null
+          name_en: string
+          unit: string | null
+          planned_qty: number
+          dispatch_status: string
+          order_location: string
+          order_type: string
+          created_at: string
+        }[]
+      }
+      kitchen_open_stocktake: {
+        Args: never
+        Returns: {
+          id: string
+          no: number
+          started_at: string
+          note: string | null
+        }[]
+      }
+      kitchen_stocktake_lines: {
+        Args: {
+          p_id: string
+        }
+        Returns: {
+          catalog_item_id: string
+          name_en: string
+          name_hu: string | null
+          stock_unit: string | null
+          expected_qty: number
+          counted_qty: number | null
+          counted_at: string | null
+        }[]
       }
       _my_name: {
         Args: never
