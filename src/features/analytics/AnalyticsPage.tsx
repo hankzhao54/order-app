@@ -9,6 +9,7 @@ import * as an from '@/lib/analytics'
 import { useL, movementLabel } from './labels'
 import { issueText, severityText } from './dqText'
 import { AreaChart, Columns } from './Charts'
+import { ValuationGuardrailsPanel } from './ValuationGuardrailsPanel'
 import {
   DATE_PRESETS,
   type DatePreset,
@@ -333,6 +334,7 @@ function Inventory({ L, scope }: Props) {
   const [limit, setLimit] = useState(100)
   const [shown, setShown] = useState(PAGE)
   const inv = useQuery({ queryKey: ['an', 'inv', all], queryFn: () => an.getInventory({ all }) })
+  const vg = useQuery({ queryKey: ['an', 'vg', all], queryFn: () => an.getValuationGuardrails({ all }) })
   const inactive = useQuery({
     queryKey: ['an', 'inv-inactive', all, limit],
     enabled: showInactive,
@@ -341,27 +343,33 @@ function Inventory({ L, scope }: Props) {
   const dq = useQuery({ queryKey: ['an', 'dqItems', sev], queryFn: () => an.getDqItems({ severity: sev || null }) })
   const audit = useQuery({ queryKey: ['an', 'audit'], queryFn: () => an.getAudit({}) })
 
-  if (inv.isPending) return <Skeleton rows={6} />
+  if (inv.isPending || vg.isPending) return <Skeleton rows={6} />
   const i = inv.data!
+  const g = vg.data
   const maxWh = Math.max(1, ...i.by_warehouse.map(w => w.value))
-  const maxGrp = Math.max(1, ...i.by_group.map(g => g.value))
+  const maxGrp = Math.max(1, ...i.by_group.map(grp => grp.value))
   const counts = dq.data?.counts ?? {}
   const rows = dq.data?.rows ?? []
   const ia = i.inactive
   // scope changed (core/all) => reset the detail paging
   const toggleInactive = () => { setShowInactive(s => !s); setLimit(100) }
+  const handleSetAll = (next: boolean) => { setAll(next); setLimit(100) }
 
   return (
     <>
-      <div className="toolbar wrap" style={{ marginBottom: 12 }}>
-        <Stat value={huf(i.total_value)} label={`${L('stockValue')} · ${L('asOf')} ${fmtShortDate(i.snapshot_date)}`} />
-        <span className="grow" />
-        {scope.is_admin && <Segmented size="sm" value={all ? 'all' : 'core'} onChange={v => { setAll(v === 'all'); setLimit(100) }}
-          options={[{ value: 'core', label: L('core5') }, { value: 'all', label: L('all11') }]} />}
-      </div>
+      {g ? (
+        <ValuationGuardrailsPanel L={L} scope={scope} all={all} setAll={handleSetAll} guardrails={g} />
+      ) : (
+        <div className="toolbar wrap" style={{ marginBottom: 12 }}>
+          <Stat value={huf(i.total_value)} label={`${L('stockValue')} · ${L('asOf')} ${fmtShortDate(i.snapshot_date)}`} />
+          <span className="grow" />
+          {scope.is_admin && <Segmented size="sm" value={all ? 'all' : 'core'} onChange={v => handleSetAll(v === 'all')}
+            options={[{ value: 'core', label: L('core5') }, { value: 'all', label: L('all11') }]} />}
+        </div>
+      )}
 
-      {/* inactive accounting: the total above stays full (incl. inactive); this breaks it out */}
-      <p className="note note-info gap-1" style={{ marginBottom: 12 }}>
+      {/* inactive accounting (018): preserved intact below the valuation guardrails */}
+      <p className="note note-info gap-1" style={{ marginTop: 12, marginBottom: 12 }}>
         <span className="dot" />
         <span>
           <b>{L('ofWhichInactive')}: {huf(ia.inactive_value)}</b>
@@ -405,38 +413,39 @@ function Inventory({ L, scope }: Props) {
       </p>
 
       <div className="an-grid cols2">
-        <Card>
-          <b>{L('byWarehouse')}</b>
-          <table className="table" style={{ marginTop: 8 }}>
-            <thead><tr><th>{L('byWarehouse')}</th><th className="num">{L('stockValue')}</th><th className="num">{L('negative')}</th><th className="w-bar" /></tr></thead>
-            <tbody>{i.by_warehouse.map(w => (
-              <tr key={w.warehouse_id}><td>{w.warehouse_name ?? w.warehouse_id}</td><td className="num"><b>{huf(w.value)}</b></td>
-                <td className={`num ${w.negative_lines ? 'text-warn' : 'muted'}`}>{w.negative_lines || '—'}</td>
-                <td><div className="bar"><div style={{ width: `${(w.value / maxWh) * 100}%` }} /></div></td></tr>
-            ))}</tbody>
-          </table>
-        </Card>
+        {!g && (
+          <Card>
+            <b>{L('byWarehouse')}</b>
+            <table className="table" style={{ marginTop: 8 }}>
+              <thead><tr><th>{L('byWarehouse')}</th><th className="num">{L('stockValue')}</th><th className="num">{L('negative')}</th><th className="w-bar" /></tr></thead>
+              <tbody>{i.by_warehouse.map(w => (
+                <tr key={w.warehouse_id}><td>{w.warehouse_name ?? w.warehouse_id}</td><td className="num"><b>{huf(w.value)}</b></td>
+                  <td className={`num ${w.negative_lines ? 'text-warn' : 'muted'}`}>{w.negative_lines || '—'}</td>
+                  <td><div className="bar"><div style={{ width: `${(w.value / maxWh) * 100}%` }} /></div></td></tr>
+              ))}</tbody>
+            </table>
+          </Card>
+        )}
         <Card>
           <b>{L('byGroup')}</b>
           <table className="table" style={{ marginTop: 8 }}>
             <thead><tr><th>{L('byGroup')}</th><th className="num">{L('stockValue')}</th><th className="w-bar" /></tr></thead>
-            <tbody>{i.by_group.map(g => (
-              <tr key={g.group_name}><td>{g.group_name}</td><td className="num"><b>{huf(g.value)}</b></td>
-                <td><div className="bar"><div style={{ width: `${(g.value / maxGrp) * 100}%` }} /></div></td></tr>
+            <tbody>{i.by_group.map(grp => (
+              <tr key={grp.group_name}><td>{grp.group_name}</td><td className="num"><b>{huf(grp.value)}</b></td>
+                <td><div className="bar"><div style={{ width: `${(grp.value / maxGrp) * 100}%` }} /></div></td></tr>
+            ))}</tbody>
+          </table>
+        </Card>
+        <Card>
+          <b>{L('movements')}</b>
+          <table className="table" style={{ marginTop: 8 }}>
+            <thead><tr><th>{L('kind')}</th><th className="num">{L('value')}</th><th className="num">{L('docs')}</th></tr></thead>
+            <tbody>{i.movements.map(m => (
+              <tr key={m.type}><td>{movementLabel(lang, m.type)}</td><td className="num">{huf(m.value_net)}</td><td className="num">{num(m.docs)}</td></tr>
             ))}</tbody>
           </table>
         </Card>
       </div>
-
-      <Card style={{ marginTop: 14 }}>
-        <b>{L('movements')}</b>
-        <table className="table" style={{ marginTop: 8 }}>
-          <thead><tr><th>{L('kind')}</th><th className="num">{L('value')}</th><th className="num">{L('docs')}</th></tr></thead>
-          <tbody>{i.movements.map(m => (
-            <tr key={m.type}><td>{movementLabel(lang, m.type)}</td><td className="num">{huf(m.value_net)}</td><td className="num">{num(m.docs)}</td></tr>
-          ))}</tbody>
-        </table>
-      </Card>
 
       {/* problem items — de-duplicated per warehouse+material, written in plain language */}
       <Card style={{ marginTop: 14 }}>

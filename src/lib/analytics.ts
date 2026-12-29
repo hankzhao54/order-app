@@ -137,6 +137,93 @@ export interface DqItems {
 export interface AuditCheck { rule: string; title: string; subject: string; severity: string; detail: string }
 export interface Audit { date: string; checks: AuditCheck[] }
 
+// ---- inventory valuation guardrails (023; Item 46) -----------------------------------------------
+export interface ValuationLayer1AB {
+  rule_a_lines: number
+  rule_a_positive_lines: number
+  rule_a_value: number
+  rule_b_lines: number
+  rule_b_positive_lines: number
+  rule_b_value: number
+  isolated_lines: number
+  isolated_positive_lines: number
+  isolated_value: number
+  estimated_value: number
+}
+export interface ValuationLayer2C {
+  rule_c_total_lines: number
+  rule_c_total_value: number
+  additional_lines: number
+  additional_value: number
+  total_abc_isolated_lines: number
+  total_abc_isolated_value: number
+  estimated_after_abc: number
+}
+export interface ValuationDqDedup {
+  raw_flags: number
+  dedup_items: number
+  extreme_value_raw: number
+  extreme_value_dedup: number
+  unit_price_raw: number
+  unit_price_dedup: number
+  counts: Partial<Record<'P0' | 'P1' | 'P2', number>>
+}
+export interface ValuationWarehouseRow {
+  warehouse_id: number
+  warehouse_name: string | null
+  is_external_pos: boolean
+  is_central_kitchen: boolean
+  lines: number
+  negative_lines: number
+  book_value: number
+  rule_a_lines: number
+  rule_b_lines: number
+  ab_lines: number
+  ab_value: number
+  est_excl_ab: number
+  c_only_lines: number
+  c_only_value: number
+  est_excl_abc: number
+}
+export interface ValuationGuardrails {
+  snapshot_date: string | null
+  unverified: boolean
+  daily_deduction: {
+    last_fogyas_date: string | null
+    active: boolean
+    planned_replacement: string
+  }
+  book_total: number
+  total_lines: number
+  positive_lines: number
+  layer1_ab: ValuationLayer1AB
+  layer2_c: ValuationLayer2C
+  dq_dedup: ValuationDqDedup
+  by_warehouse: ValuationWarehouseRow[]
+}
+export type ValuationAnomalyLayer = 'ab' | 'a' | 'b' | 'c' | 'all'
+export interface ValuationAnomalyRow {
+  warehouse_id: number
+  warehouse_name: string | null
+  ingredient_name: string
+  group_name: string | null
+  unit: string | null
+  qty: number
+  valuation_unit_price: number
+  book_value: number
+  rules: ('A' | 'B' | 'C')[]
+  batch_max_ratio: number | null
+  incoming_90d: number
+}
+export interface ValuationAnomalies {
+  layer: ValuationAnomalyLayer
+  total: number
+  total_value: number
+  limit: number
+  offset: number
+  rows: ValuationAnomalyRow[]
+}
+
 // ---- calls ---------------------------------------------------------------------------------------
 export const getScopeInfo = () => arpc<ScopeInfo>('scope_info')
 export const getOverview = (p: { from?: string; to?: string; net: boolean; days?: number | null }) =>
@@ -159,3 +246,12 @@ export const getDqItems = (p: { severity?: string | null }) =>
   arpc<DqItems>('dq_items', { p_severity: d(p.severity) })
 export const getAudit = (p: { date?: string }) =>
   arpc<Audit>('audit', { p_date: d(p.date) })
+export const getValuationGuardrails = (p: { all?: boolean }) =>
+  arpc<ValuationGuardrails>('inventory_valuation_guardrails', { p_all: !!p.all })
+export const getValuationAnomalies = (p: { all?: boolean; layer?: ValuationAnomalyLayer; limit?: number; offset?: number }) =>
+  arpc<ValuationAnomalies>('inventory_valuation_anomalies', {
+    p_all: !!p.all,
+    p_layer: p.layer ?? 'ab',
+    p_limit: p.limit ?? 100,
+    p_offset: p.offset ?? 0,
+  })

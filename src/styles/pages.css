@@ -484,6 +484,26 @@
 .dq-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; }
 .row.center { justify-content: center; }
 
+/* ---- valuation guardrails (Item 46; mobile-safe 360/390px) --------------- */
+.vg-wrap { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.vg-banner { align-items: flex-start; gap: 10px; flex-wrap: nowrap; margin-bottom: 0; border: 1px solid color-mix(in srgb, var(--warn) 32%, transparent); }
+.vg-banner > div { flex: 1; min-width: 0; }
+.vg-banner-title { font-weight: 700; margin-bottom: 2px; }
+.vg-banner-body { font-size: 13px; line-height: 1.45; color: var(--text); opacity: .92; }
+.vg-stats { margin-bottom: 0; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); }
+.vg-stat-sub { font-size: 12px; margin-top: 2px; opacity: .88; word-break: break-word; }
+.vg-hint { align-items: flex-start; margin-bottom: 0; font-size: 13px; line-height: 1.45; }
+.vg-rules-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.vg-rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 8px; }
+.vg-rule-pill { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); min-width: 0; }
+.vg-rule-name { flex: 1 1 130px; font-size: 13px; color: var(--text-2); min-width: 0; }
+.vg-dedup-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding-top: 6px; border-top: 1px solid var(--border); }
+.vg-anom-drawer { padding-top: 10px; border-top: 1px solid var(--border); min-width: 0; }
+.vg-inner-scroll { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.vg-rule-tags { display: inline-flex; gap: 4px; }
+.vg-ing-name { font-weight: 560; word-break: break-word; }
+.vg-wh-card { min-width: 0; }
+
 /* ======================================================================
    Produce workspace (kitchen_staff) — bare full-screen mobile shell.
    3-tab bottom nav, top-right SOP + menu. Reuses recipe/card primitives.
