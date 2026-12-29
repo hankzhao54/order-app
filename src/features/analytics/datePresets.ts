@@ -1,5 +1,5 @@
 import { addDays, daysBetween } from '@/lib/dates'
-import type { FoodCostDqStore, OverviewKpis, ScopeInfo } from '@/lib/analytics'
+import type { FoodCostDqStore, FoodCostNaReason, OverviewKpis, ScopeInfo } from '@/lib/analytics'
 
 export type DatePreset = '1' | '7' | '14' | '30' | '90' | '12m' | 'all'
 
@@ -80,10 +80,12 @@ export function defaultSalesBucket(preset: DatePreset): 'day' | 'week' | 'month'
   return 'month'
 }
 
-export type FoodCostMode = 'normal' | 'single_day' | 'incomplete' | 'single_day_and_incomplete' | 'na'
+export type FoodCostMode = 'normal' | 'single_day' | 'incomplete' | 'single_day_and_incomplete' | 'not_applicable' | 'na'
 
 export interface FoodCostDisplay {
   mode: FoodCostMode
+  isNotApplicable: boolean
+  naReason: FoodCostNaReason | null
   isSingleDay: boolean
   isDataIncomplete: boolean
   showLight: boolean
@@ -94,15 +96,32 @@ export interface FoodCostDisplay {
 
 /**
  * Resolve how the Food Cost % KPI card and its warning banner should render.
+ * - Non-regular direct-purchasing store (`food_cost_na_reason` set): suppresses both ratio and
+ *   traffic light so stores whose goods-in is booked under Central Kitchen (or with no regular
+ *   direct goods-in) never show a misleading 0.5% green light.
  * - Single-day ("Yesterday"): always suppresses the traffic light (neutral tone) because a single
  *   day may not have any goods-in delivery document, avoiding misleading red/green signals.
  * - PR #17 data-incomplete flag (`food_cost_dq.incomplete` / `food_cost_light === 'incomplete'`):
  *   likewise suppresses the traffic light and surfaces the stale warehouse list.
  */
 export function getFoodCostDisplay(
-  kpis: Pick<OverviewKpis, 'food_cost_pct' | 'food_cost_light' | 'food_cost_complete' | 'food_cost_single_day' | 'food_cost_dq'>,
+  kpis: Pick<OverviewKpis, 'food_cost_pct' | 'food_cost_light' | 'food_cost_complete' | 'food_cost_single_day' | 'food_cost_na_reason' | 'food_cost_dq'>,
   window: { from?: string | null; to?: string | null },
 ): FoodCostDisplay {
+  if (kpis.food_cost_na_reason) {
+    return {
+      mode: 'not_applicable',
+      isNotApplicable: true,
+      naReason: kpis.food_cost_na_reason,
+      isSingleDay: false,
+      isDataIncomplete: false,
+      showLight: false,
+      tone: 'neutral',
+      light: 'na',
+      stores: [],
+    }
+  }
+
   const isSingleDay = Boolean(
     kpis.food_cost_single_day || (window.from && window.to && window.from === window.to),
   )
@@ -113,19 +132,19 @@ export function getFoodCostDisplay(
   )
 
   if (isSingleDay && isDataIncomplete) {
-    return { mode: 'single_day_and_incomplete', isSingleDay: true, isDataIncomplete: true, showLight: false, tone: 'neutral', light: 'incomplete', stores }
+    return { mode: 'single_day_and_incomplete', isNotApplicable: false, naReason: null, isSingleDay: true, isDataIncomplete: true, showLight: false, tone: 'neutral', light: 'incomplete', stores }
   }
   if (isSingleDay) {
-    return { mode: 'single_day', isSingleDay: true, isDataIncomplete: false, showLight: false, tone: 'neutral', light: 'incomplete', stores }
+    return { mode: 'single_day', isNotApplicable: false, naReason: null, isSingleDay: true, isDataIncomplete: false, showLight: false, tone: 'neutral', light: 'incomplete', stores }
   }
   if (isDataIncomplete) {
-    return { mode: 'incomplete', isSingleDay: false, isDataIncomplete: true, showLight: false, tone: 'neutral', light: 'incomplete', stores }
+    return { mode: 'incomplete', isNotApplicable: false, naReason: null, isSingleDay: false, isDataIncomplete: true, showLight: false, tone: 'neutral', light: 'incomplete', stores }
   }
   if (kpis.food_cost_pct == null || kpis.food_cost_light === 'na') {
-    return { mode: 'na', isSingleDay: false, isDataIncomplete: false, showLight: true, tone: 'neutral', light: 'na', stores }
+    return { mode: 'na', isNotApplicable: false, naReason: null, isSingleDay: false, isDataIncomplete: false, showLight: true, tone: 'neutral', light: 'na', stores }
   }
 
   const light = kpis.food_cost_light
   const tone = light === 'red' ? 'bad' : light === 'amber' ? 'warn' : light === 'green' ? 'ok' : 'neutral'
-  return { mode: 'normal', isSingleDay: false, isDataIncomplete: false, showLight: true, tone, light, stores }
+  return { mode: 'normal', isNotApplicable: false, naReason: null, isSingleDay: false, isDataIncomplete: false, showLight: true, tone, light, stores }
 }
