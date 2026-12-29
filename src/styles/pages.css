@@ -456,6 +456,22 @@
 .an-badge-ext { font-size: 11px; color: var(--warn); background: color-mix(in srgb, var(--warn) 15%, transparent); padding: 2px 7px; border-radius: 999px; white-space: nowrap; }
 .sev-P0 { color: var(--bad); font-weight: 700; } .sev-P1 { color: var(--warn); font-weight: 600; } .sev-P2 { color: var(--text-2); }
 
+/* Problem-items board — readable cards (one per warehouse+material), safe at 360/390 wide. */
+.dq-list { display: grid; grid-template-columns: 1fr; gap: 8px; }
+@media (min-width: 760px) { .dq-list { grid-template-columns: 1fr 1fr; } }
+.dq-card { border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; background: var(--surface); }
+.dq-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dq-sev { font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--surface-3); }
+.dq-sev.sev-P0 { background: color-mix(in srgb, var(--bad) 14%, transparent); }
+.dq-sev.sev-P1 { background: color-mix(in srgb, var(--warn) 16%, transparent); }
+.dq-amt { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dq-name { font-weight: 600; margin: 6px 0 4px; word-break: break-word; }
+.dq-issues { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+.dq-issues li { display: flex; align-items: baseline; gap: 6px; font-size: 13px; line-height: 1.35; }
+.dq-issues .dot { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; margin-top: 5px; background: currentColor; }
+.dq-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; }
+.row.center { justify-content: center; }
+
 /* ======================================================================
    Produce workspace (kitchen_staff) — bare full-screen mobile shell.
    3-tab bottom nav, top-right SOP + menu. Reuses recipe/card primitives.

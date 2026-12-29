@@ -2,15 +2,17 @@ import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { Info } from 'lucide-react'
-import { useI18n } from '@/lib/i18n'
-import { huf, num, fmtShortDate, fmtDate } from '@/lib/format'
+import { useI18n, type Lang } from '@/lib/i18n'
+import { huf, hufUnit, num, qtyUnit, fmtShortDate, fmtDate } from '@/lib/format'
 import { Button, Card, Empty, PageHeader, Segmented, Select, Skeleton, Stat } from '@/ui/primitives'
 import * as an from '@/lib/analytics'
-import { useL } from './labels'
+import { useL, movementLabel } from './labels'
+import { issueText, severityText } from './dqText'
 import { AreaChart, Columns } from './Charts'
 
 type Tab = 'overview' | 'sales' | 'purchasing' | 'inventory'
 type Range = '30' | '90' | '12m' | 'all'
+const PAGE = 50   // problem-items shown per page (keeps long lists cheap on mobile)
 
 function addDays(iso: string, n: number): string {
   const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n)
@@ -106,6 +108,12 @@ function Overview({ L, scope }: Props) {
   // trailing unit onto a line of its own inside the narrow KPI card.
   const bind = (s: string) => s.replace(/ /g, '\u00A0')
   const revLabel = `${L('revenue')} · ${bind(single ? single.store : L('groupTotal'))} · ${bind(periodLabel)}`
+  // Storno "rate" column must be a RATE, not the raw storno count the API returns per store
+  // (that's why it read 110 / 124). rate = storno ÷ (valid + storno). We keep the count in brackets.
+  const stornoPct = (s: an.OverviewStore) => {
+    const denom = s.receipts + s.storno
+    return denom > 0 ? `${Math.round((s.storno / denom) * 1000) / 10}% (${s.storno})` : '—'
+  }
 
   return (
     <>
@@ -134,7 +142,7 @@ function Overview({ L, scope }: Props) {
         <Stat value={(single ? single.avg_check : k.avg_check) != null ? huf(single ? single.avg_check! : k.avg_check!) : '—'} label={L('avgCheck')} />
         <Stat value={num(single ? single.guests : k.guests)} label={L('guests')} />
         <Stat tone={(single ? single.storno : k.storno_rate) ? 'warn' : 'neutral'}
-          value={single ? `${single.storno}` : k.storno_rate != null ? `${k.storno_rate}%` : '—'} label={L('stornoRate')} />
+          value={single ? stornoPct(single) : k.storno_rate != null ? `${k.storno_rate}%` : '—'} label={L('stornoRate')} />
         <Stat value={huf(k.purchases)} label={L('purchases')} />
         {/* Food cost %: when the goods-in data is incomplete we drop the traffic light and show the
             number in a neutral colour (the ratio is still useful, just not yet trustworthy). */}
@@ -168,7 +176,7 @@ function Overview({ L, scope }: Props) {
                 <td className="num">{num(s.receipts)}</td>
                 <td className="num">{s.avg_check != null ? huf(s.avg_check) : '—'}</td>
                 <td className="num">{num(s.guests)}</td>
-                <td className="num">{s.storno}</td>
+                <td className="num">{stornoPct(s)}</td>
               </tr>
             ))}
           </tbody>
@@ -286,17 +294,19 @@ function Purchasing({ L, scope }: Props) {
 
 // ---- 4. Inventory reconciliation & data health --------------------------------------------------
 function Inventory({ L, scope }: Props) {
+  const { lang } = useI18n()
   const [all, setAll] = useState(false)
   const [sev, setSev] = useState<string>('')
   const [showInactive, setShowInactive] = useState(false)
   const [limit, setLimit] = useState(100)
+  const [shown, setShown] = useState(PAGE)
   const inv = useQuery({ queryKey: ['an', 'inv', all], queryFn: () => an.getInventory({ all }) })
   const inactive = useQuery({
     queryKey: ['an', 'inv-inactive', all, limit],
     enabled: showInactive,
     queryFn: () => an.getInventoryInactive({ all, limit }),
   })
-  const dq = useQuery({ queryKey: ['an', 'dq', sev], queryFn: () => an.getDqList({ severity: sev || null }) })
+  const dq = useQuery({ queryKey: ['an', 'dqItems', sev], queryFn: () => an.getDqItems({ severity: sev || null }) })
   const audit = useQuery({ queryKey: ['an', 'audit'], queryFn: () => an.getAudit({}) })
 
   if (inv.isPending) return <Skeleton rows={6} />
@@ -389,34 +399,44 @@ function Inventory({ L, scope }: Props) {
       <Card style={{ marginTop: 14 }}>
         <b>{L('movements')}</b>
         <table className="table" style={{ marginTop: 8 }}>
-          <thead><tr><th>{L('kind')}</th><th className="num">{L('value')}</th><th className="num">docs</th></tr></thead>
+          <thead><tr><th>{L('kind')}</th><th className="num">{L('value')}</th><th className="num">{L('docs')}</th></tr></thead>
           <tbody>{i.movements.map(m => (
-            <tr key={m.type}><td>{m.type}</td><td className="num">{huf(m.value_net)}</td><td className="num">{num(m.docs)}</td></tr>
+            <tr key={m.type}><td>{movementLabel(lang, m.type)}</td><td className="num">{huf(m.value_net)}</td><td className="num">{num(m.docs)}</td></tr>
           ))}</tbody>
         </table>
       </Card>
 
-      {/* problem items P0/P1/P2 */}
+      {/* problem items — de-duplicated per warehouse+material, written in plain language */}
       <Card style={{ marginTop: 14 }}>
-        <div className="row between">
+        <div className="row between wrap gap-1">
           <b>{L('problems')}</b>
-          <Segmented size="sm" value={sev} onChange={setSev} options={[
+          <Segmented size="sm" value={sev} onChange={v => { setSev(v); setShown(PAGE) }} options={[
             { value: '', label: `${L('all')} (${(counts.P0 ?? 0) + (counts.P1 ?? 0) + (counts.P2 ?? 0)})` },
-            { value: 'P0', label: `P0 (${counts.P0 ?? 0})` }, { value: 'P1', label: `P1 (${counts.P1 ?? 0})` }, { value: 'P2', label: `P2 (${counts.P2 ?? 0})` },
+            { value: 'P0', label: `${severityText('P0', lang)} (${counts.P0 ?? 0})` },
+            { value: 'P1', label: `${severityText('P1', lang)} (${counts.P1 ?? 0})` },
+            { value: 'P2', label: `${severityText('P2', lang)} (${counts.P2 ?? 0})` },
           ]} />
         </div>
+        {dq.data && (
+          <p className="muted small" style={{ marginTop: 4 }}>
+            {L('dedupNote').replace('{d}', num(dq.data.dedup_count)).replace('{r}', num(dq.data.raw_count))}
+            {dq.data.unidentified_count > 0 && ` · ${L('unidentNote').replace('{u}', num(dq.data.unidentified_count))}`}
+          </p>
+        )}
+        <p className="muted small" style={{ marginTop: 2 }}>{L('problemsHint')}</p>
         {dq.isPending ? <Skeleton rows={5} /> : !rows.length ? <Empty title={L('noProblems')} /> : (
-          <table className="table" style={{ marginTop: 8 }}>
-            <thead><tr><th>{L('severity')}</th><th>{L('kind')}</th><th>{L('subject')}</th><th className="num">{L('value')}</th></tr></thead>
-            <tbody>{rows.slice(0, 200).map((r, idx) => (
-              <tr key={idx}>
-                <td><span className={`sev-${r.severity}`}>{r.severity}</span></td>
-                <td>{L(r.kind)}</td>
-                <td>{r.label}</td>
-                <td className="num">{r.value != null ? (r.kind === 'negative_stock' ? num(r.value) : huf(r.value)) : '—'}</td>
-              </tr>
-            ))}</tbody>
-          </table>
+          <>
+            <div className="dq-list" style={{ marginTop: 10 }}>
+              {rows.slice(0, shown).map((r, idx) => <DqCard key={idx} r={r} L={L} lang={lang} />)}
+            </div>
+            {shown < rows.length && (
+              <div className="row center" style={{ marginTop: 10 }}>
+                <button className="chip-btn" onClick={() => setShown(s => s + PAGE)}>
+                  {L('showMore')} ({rows.length - shown})
+                </button>
+              </div>
+            )}
+          </>
         )}
       </Card>
 
@@ -427,12 +447,42 @@ function Inventory({ L, scope }: Props) {
           <table className="table" style={{ marginTop: 8 }}>
             <thead><tr><th>{L('rule')}</th><th>{L('subject')}</th><th>{L('detail')}</th><th>{L('severity')}</th></tr></thead>
             <tbody>{(audit.data?.checks ?? []).filter(c => c.severity !== 'ok').slice(0, 100).map((c, idx) => (
-              <tr key={idx}><td><b>{c.rule}</b> <span className="muted small">{c.title}</span></td><td>{c.subject}</td><td className="muted small">{c.detail}</td>
-                <td><span className={c.severity.startsWith('P') ? `sev-${c.severity}` : 'muted'}>{c.severity}</span></td></tr>
+              <tr key={idx}><td><b>{c.rule}</b> <span className="muted small">{L('aud' + c.rule) !== 'aud' + c.rule ? L('aud' + c.rule) : c.title}</span></td><td>{c.subject}</td><td className="muted small">{c.detail}</td>
+                <td><span className={c.severity.startsWith('P') ? `sev-${c.severity}` : 'muted'}>
+                  {(c.severity === 'P0' || c.severity === 'P1' || c.severity === 'P2') ? severityText(c.severity, lang) : c.severity}
+                </span></td></tr>
             ))}</tbody>
           </table>
         )}
       </Card>
     </>
+  )
+}
+
+// One problem material as a card: readable on 360/390 — warehouse, material, every problem it hit,
+// its book qty/unit/price, and the book-value amount, with no raw code or English log line.
+function DqCard({ r, L, lang }: { r: an.DqItem; L: (k: string) => string; lang: Lang }) {
+  const name = r.identified ? (r.subject ?? '—') : `${L('unidentified')} · ${r.ref ?? '?'}`
+  return (
+    <div className="dq-card">
+      <div className="dq-top">
+        <span className={`dq-sev sev-${r.severity}`}>{severityText(r.severity, lang)}</span>
+        {r.warehouse_name && <span className="chip-loc">{r.warehouse_name}</span>}
+        <span className="grow" />
+        {r.book_value != null && <b className="dq-amt">{huf(r.book_value)}</b>}
+      </div>
+      <div className="dq-name">{name}</div>
+      <ul className="dq-issues">
+        {r.issues.map((is, k) => (
+          <li key={k}><span className={`dot sev-${is.severity}`} />{issueText(is, lang)}</li>
+        ))}
+      </ul>
+      {(r.qty != null || r.unit_price != null) && (
+        <div className="dq-meta muted small">
+          {r.qty != null && <span>{L('bookQtyCol')}: {qtyUnit(r.qty, r.unit)}</span>}
+          {r.unit_price != null && <span>{L('unitPriceCol')}: {hufUnit(r.unit_price)}{r.unit ? `/${r.unit}` : ''}</span>}
+        </div>
+      )}
+    </div>
   )
 }
