@@ -27,11 +27,20 @@ export interface ScopeInfo {
   warehouses: ScopeWarehouse[]; restaurants: ScopeRestaurant[]
 }
 
+export interface FoodCostDqStore {
+  warehouse_id: number; warehouse_name: string | null; last_doc: string | null
+  missing_days: number; open_days: number; reason: 'recent' | 'share'
+}
+export interface FoodCostDq {
+  incomplete: boolean; stale_days: number; missing_share_threshold: number
+  window_days: number; stores: FoodCostDqStore[]
+}
 export interface OverviewKpis {
   revenue: number; revenue_prev: number; revenue_delta_pct: number | null
   receipts: number; avg_check: number | null; guests: number
   storno_rate: number | null; purchases: number
-  food_cost_pct: number | null; food_cost_light: 'green' | 'amber' | 'red' | 'na'
+  food_cost_pct: number | null; food_cost_light: 'green' | 'amber' | 'red' | 'na' | 'incomplete'
+  food_cost_complete: boolean; food_cost_dq: FoodCostDq
 }
 export interface OverviewStore {
   store: string; restaurant_id: number; revenue: number; receipts: number

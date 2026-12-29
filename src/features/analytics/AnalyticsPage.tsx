@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { Info } from 'lucide-react'
 import { useI18n } from '@/lib/i18n'
-import { huf, num, fmtShortDate } from '@/lib/format'
+import { huf, num, fmtShortDate, fmtDate } from '@/lib/format'
 import { Card, Empty, PageHeader, Segmented, Select, Skeleton, Stat } from '@/ui/primitives'
 import * as an from '@/lib/analytics'
 import { useL } from './labels'
@@ -95,6 +95,8 @@ function Overview({ L, scope }: Props) {
   const k = o.kpis
   const single = multiStore && storeId !== 'group' ? o.stores.find(s => s.restaurant_id === storeId) : null
   const light = k.food_cost_light
+  const fcIncomplete = light === 'incomplete'
+  const dqStores = k.food_cost_dq?.stores ?? []
   const scopeNote = single
     ? L('storeNote').replace('{s}', single.store)
     : L('consolidatedNote').replace('{n}', String(scope.restaurants.length))
@@ -134,10 +136,25 @@ function Overview({ L, scope }: Props) {
         <Stat tone={(single ? single.storno : k.storno_rate) ? 'warn' : 'neutral'}
           value={single ? `${single.storno}` : k.storno_rate != null ? `${k.storno_rate}%` : '—'} label={L('stornoRate')} />
         <Stat value={huf(k.purchases)} label={L('purchases')} />
-        <Stat tone={light === 'red' ? 'bad' : light === 'amber' ? 'warn' : light === 'green' ? 'ok' : 'neutral'}
-          value={<span><span className={`an-light ${light}`} />{k.food_cost_pct != null ? `${k.food_cost_pct}%` : '—'}</span>} label={L('foodCost')} />
+        {/* Food cost %: when the goods-in data is incomplete we drop the traffic light and show the
+            number in a neutral colour (the ratio is still useful, just not yet trustworthy). */}
+        <Stat tone={fcIncomplete ? 'neutral' : light === 'red' ? 'bad' : light === 'amber' ? 'warn' : light === 'green' ? 'ok' : 'neutral'}
+          value={<span>{!fcIncomplete && <span className={`an-light ${light}`} />}{k.food_cost_pct != null ? `${k.food_cost_pct}%` : '—'}</span>}
+          label={L('foodCost')} />
       </div>
-      <p className="note note-info row gap-1"><Info size={16} /><span>{L('foodCostHint')}</span></p>
+      {fcIncomplete && (
+        <p className="note note-info gap-1" style={{ marginBottom: 8 }}>
+          <span className="dot" />
+          <span><b>{L('foodCostIncomplete')}</b>
+            {dqStores.length > 0 && <>：{dqStores.map(s =>
+              `${s.warehouse_name ?? s.warehouse_id} · ${L('lastPurchaseDoc')} ${s.last_doc ? fmtDate(s.last_doc) : '—'}`
+            ).join('；')}</>}
+          </span>
+        </p>
+      )}
+      <p className="note note-info gap-1"><Info size={16} />
+        <span>{L('foodCostHint')}<br /><span className="muted small">{L('foodCostExplain1')} {L('foodCostExplain2')}</span></span>
+      </p>
 
       {/* per-store margin table */}
       <Card className="table-wrap">
@@ -232,6 +249,7 @@ function Purchasing({ L, scope }: Props) {
       <Card>
         <b>{L('purchTrend')}</b>
         <div className="an-chart">{trend.length ? <AreaChart points={trend} fmt={huf} /> : <Empty title={L('empty')} />}</div>
+        <p className="note note-info gap-1" style={{ marginTop: 8 }}><Info size={16} /><span className="small">{L('purchTrendNote')}</span></p>
       </Card>
 
       <div className="an-grid cols2" style={{ marginTop: 14 }}>
