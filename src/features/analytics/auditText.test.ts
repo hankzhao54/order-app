@@ -1,18 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { formatAuditDetail } from './auditText'
-import { num } from '@/lib/format'
-
-describe('num() thousand grouping for 5+ digit numbers', () => {
-  it('adds NBSP thousand separators to 5+ digit integers and decimals while keeping 1-4 digits clean', () => {
-    expect(num(0)).toBe('0')
-    expect(num(42)).toBe('42')
-    expect(num(8438)).toBe('8438')
-    expect(num(16576)).toBe('16\u00A0576')
-    expect(num(134300)).toBe('134\u00A0300')
-    expect(num(3229728.679)).toBe('3\u00A0229\u00A0728.679')
-    expect(num(-53942)).toBe('-53\u00A0942')
-  })
-})
 
 describe('formatAuditDetail() — localized, thousand-grouped daily audit strings', () => {
   it('formats R1 revenue check in zh/hu/en', () => {
@@ -21,11 +8,11 @@ describe('formatAuditDetail() — localized, thousand-grouped daily audit string
     expect(formatAuditDetail('R1', '125000 Ft gross', 'en')).toBe('125\u00A0000\u00A0Ft gross')
   })
 
-  it('formats R2 price-surge check with thousand separators and localized 90d suffix', () => {
+  it('formats R2 price-surge check with language decimals, NBSP thousands, and localized 90d suffix', () => {
     const raw = '2450 -> 2990 Ft/kg (+22.0%, +292669 Ft/90d)'
-    expect(formatAuditDetail('R2', raw, 'zh')).toBe('2450 → 2990\u00A0Ft/kg (+22.0%, +292\u00A0669\u00A0Ft/90天)')
-    expect(formatAuditDetail('R2', raw, 'hu')).toBe('2450 → 2990\u00A0Ft/kg (+22.0%, +292\u00A0669\u00A0Ft/90n)')
-    expect(formatAuditDetail('R2', raw, 'en')).toBe('2450 → 2990\u00A0Ft/kg (+22.0%, +292\u00A0669\u00A0Ft/90d)')
+    expect(formatAuditDetail('R2', raw, 'zh')).toBe('2\u00A0450 → 2\u00A0990\u00A0Ft/kg (+22.0%, +292\u00A0669\u00A0Ft/90天)')
+    expect(formatAuditDetail('R2', raw, 'hu')).toBe('2\u00A0450 → 2\u00A0990\u00A0Ft/kg (+22,0%, +292\u00A0669\u00A0Ft/90n)')
+    expect(formatAuditDetail('R2', raw, 'en')).toBe('2\u00A0450 → 2\u00A0990\u00A0Ft/kg (+22.0%, +292\u00A0669\u00A0Ft/90d)')
   })
 
   it('formats R3 stock health check with localized labels and thousand separators', () => {

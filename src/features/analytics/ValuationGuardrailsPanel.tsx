@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronDown, ChevronUp, Info } from 'lucide-react'
-import { fmtShortDate, huf, num } from '@/lib/format'
+import { fmtShortDate, formatNumber, huf, hufUnit, num } from '@/lib/format'
+import { useI18n } from '@/lib/i18n'
 import * as an from '@/lib/analytics'
 import { Badge, Button, Card, Empty, Segmented, Skeleton, Stat } from '@/ui/primitives'
 import type { L } from './labels'
@@ -27,6 +28,7 @@ interface Props {
  *   5. Per-warehouse side-by-side comparison table (mobile-safe horizontal scroll inside card).
  */
 export function ValuationGuardrailsPanel({ L, scope, all, setAll, guardrails: g }: Props) {
+  const { lang } = useI18n()
   const [showAnomalies, setShowAnomalies] = useState(false)
   const [layer, setLayer] = useState<an.ValuationAnomalyLayer>('ab')
   const [limit, setLimit] = useState(50)
@@ -99,7 +101,7 @@ export function ValuationGuardrailsPanel({ L, scope, all, setAll, guardrails: g 
                 {L('vgEstAbSub')
                   .replace('{n}', num(l1.isolated_lines))
                   .replace('{v}', huf(l1.isolated_value))}
-                {abPct != null && ` (${abPct}%)`}
+                {abPct != null && ` (${formatNumber(abPct, { maxDecimals: 1, lang })}%)`}
               </div>
             </>
           }
@@ -114,7 +116,7 @@ export function ValuationGuardrailsPanel({ L, scope, all, setAll, guardrails: g 
                 {L('vgEstAbcSub')
                   .replace('{n}', num(l2.additional_lines))
                   .replace('{v}', huf(l2.additional_value))}
-                {cPct != null && ` (${cPct}%)`}
+                {cPct != null && ` (${formatNumber(cPct, { maxDecimals: 1, lang })}%)`}
               </div>
             </>
           }
@@ -222,15 +224,15 @@ export function ValuationGuardrailsPanel({ L, scope, all, setAll, guardrails: g 
                             <div className="vg-ing-name">{r.ingredient_name}</div>
                             {r.group_name && <div className="muted small">{r.group_name}</div>}
                           </td>
-                          <td className="num">{num(r.qty)} <span className="muted small">{r.unit}</span></td>
-                          <td className="num">{huf(r.valuation_unit_price)}</td>
-                          <td className="num"><b>{huf(r.book_value)}</b></td>
+                          <td className="num">{num(r.qty, 2, lang)} <span className="muted small">{r.unit}</span></td>
+                          <td className="num">{r.qty > 0 ? hufUnit(r.valuation_unit_price, lang) : '—'}</td>
+                          <td className="num"><b>{huf(r.book_value, lang)}</b></td>
                           <td className="num muted small">
                             {layer === 'b'
-                              ? (r.batch_max_ratio != null ? `${r.batch_max_ratio}×` : '—')
+                              ? (r.batch_max_ratio != null ? `${formatNumber(r.batch_max_ratio, { maxDecimals: 1, lang })}×` : '—')
                               : (r.batch_max_ratio != null && layer === 'ab'
-                                  ? `${r.batch_max_ratio}×`
-                                  : `${num(r.incoming_90d)} ${r.unit ?? ''}`)}
+                                  ? `${formatNumber(r.batch_max_ratio, { maxDecimals: 1, lang })}×`
+                                  : `${num(r.incoming_90d, 2, lang)} ${r.unit ?? ''}`)}
                           </td>
                         </tr>
                       ))}

@@ -54,6 +54,7 @@ const en: Dict = {
   severity: 'Severity', value: 'Value', kind: 'Issue', noProblems: 'No problems flagged',
   // problem-items board (de-duplicated, readable)
   whCol: 'Warehouse', matCol: 'Material', issueCol: 'Issue', bookQtyCol: 'Book qty', unitPriceCol: 'Unit price',
+  unitPriceNaQty: 'N/A (qty ≤ 0)',
   impactCol: 'Amount (book value)', showMore: 'Show more', unidentified: 'Unidentified material',
   dedupNote: '{d} items ({r} flags before de-dup)', unidentNote: '{u} could not be matched to a material',
   problemsHint: 'One row per warehouse + material; sorted by book value. “Amount” is the face value, not an estimated loss.',
@@ -157,6 +158,7 @@ const hu: Dict = {
   problems: 'Problémás tételek', audit: 'Napi ellenőrzés R1–R4', rule: 'Szabály', subject: 'Tárgy', detail: 'Részlet',
   severity: 'Súlyosság', value: 'Érték', kind: 'Hiba', noProblems: 'Nincs megjelölt probléma',
   whCol: 'Raktár', matCol: 'Alapanyag', issueCol: 'Probléma', bookQtyCol: 'Könyv sz. mennyiség', unitPriceCol: 'Egységár',
+  unitPriceNaQty: 'nem értelmezhető (menny. ≤ 0)',
   impactCol: 'Összeg (könyv szerinti)', showMore: 'Továbbiak', unidentified: 'Nem azonosított alapanyag',
   dedupNote: '{d} tétel ({r} jelzés deduplikálás előtt)', unidentNote: '{u} nem párosítható alapanyaghoz',
   problemsHint: 'Soronként egy raktár + alapanyag; könyv szerinti érték szerint rendezve. Az „Összeg” a könyv szerinti érték, nem becsült veszteség.',
@@ -255,6 +257,7 @@ const zh: Dict = {
   problems: '问题物料清单', audit: '每日审计 R1–R4', rule: '规则', subject: '对象', detail: '详情',
   severity: '等级', value: '金额/数量', kind: '问题', noProblems: '未发现问题',
   whCol: '仓库', matCol: '物料', issueCol: '问题', bookQtyCol: '账面数量', unitPriceCol: '单价',
+  unitPriceNaQty: '无（数量 ≤ 0）',
   impactCol: '影响金额（账面）', showMore: '加载更多', unidentified: '未能识别物料',
   dedupNote: '共 {d} 项（去重前 {r} 条）', unidentNote: '其中 {u} 条未能关联到物料',
   problemsHint: '每个仓库＋物料合并为一行，按账面金额从高到低排序。「影响金额」为账面金额，并非估计损失。',

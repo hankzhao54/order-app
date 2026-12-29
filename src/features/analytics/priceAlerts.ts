@@ -1,4 +1,5 @@
 import type { Lang } from '@/lib/i18n'
+import { formatNumber, formatSupplierName } from '@/lib/format'
 import type { PriceAlert, PriceOutlier } from '@/lib/analytics'
 
 export type AlertFilterMode = 'all' | 'same' | 'switch'
@@ -18,38 +19,36 @@ export function formatPriceUnit(stdUnit: string | null | undefined, lang: Lang):
   return `Ft/${formatStdUnit(stdUnit, lang)}`
 }
 
-/** Format a numeric unit price without trailing "Ft" (keeps 1 decimal when <100, integer when >=100). */
-export function formatUnitAmount(n: number | null | undefined): string {
+/** Format a numeric unit price without trailing "Ft" (unified decimal separator by language, NBSP thousands). */
+export function formatUnitAmount(n: number | null | undefined, lang?: Lang): string {
   if (n == null || !Number.isFinite(n)) return '—'
   const digits = Math.abs(n) >= 100 ? 0 : 1
-  return new Intl.NumberFormat('hu-HU', { maximumFractionDigits: digits }).format(
-    digits === 0 ? Math.round(n) : Math.round(n * 10) / 10,
-  )
+  return formatNumber(n, { maxDecimals: digits, lang })
 }
 
-/** Signed percentage string (e.g. "+22.0%"). */
-export function formatSignedPct(pct: number | null | undefined): string {
+/** Signed percentage string (e.g. "+22.0%" in zh/en, "+22,0%" in hu). */
+export function formatSignedPct(pct: number | null | undefined, lang?: Lang): string {
   if (pct == null || !Number.isFinite(pct)) return '—'
   const sign = pct > 0 ? '+' : ''
-  return `${sign}${pct.toFixed(1)}%`
+  return `${sign}${formatNumber(pct, { maxDecimals: 1, minDecimals: 1, lang })}%`
 }
 
 /** Signed integer HUF string (e.g. "+292 669 Ft"). */
-export function formatSignedHuf(amount: number | null | undefined): string {
+export function formatSignedHuf(amount: number | null | undefined, lang?: Lang): string {
   if (amount == null || !Number.isFinite(amount)) return '—'
   const rounded = Math.round(amount)
   const sign = rounded > 0 ? '+' : rounded < 0 ? '−' : ''
-  const abs = new Intl.NumberFormat('hu-HU', { maximumFractionDigits: 0 }).format(Math.abs(rounded))
+  const abs = formatNumber(Math.abs(rounded), { maxDecimals: 0, lang })
   return `${sign}${abs}${NBSP}Ft`
 }
 
-/** Compact outlier ratio label (e.g. "10.0×", "0.16×", "1056×", "<0.01×"). */
-export function formatOutlierRatio(ratio: number | null | undefined): string {
+/** Compact outlier ratio label (e.g. "10.0×" in zh/en, "10,0×" in hu). */
+export function formatOutlierRatio(ratio: number | null | undefined, lang?: Lang): string {
   if (ratio == null || !Number.isFinite(ratio)) return '—'
-  if (ratio > 0 && ratio < 0.01) return '<0.01×'
-  if (ratio >= 100) return `${Math.round(ratio)}×`
-  if (ratio >= 10) return `${ratio.toFixed(1)}×`
-  return `${ratio.toFixed(2)}×`
+  if (ratio > 0 && ratio < 0.01) return `<${formatNumber(0.01, { maxDecimals: 2, minDecimals: 2, lang })}×`
+  if (ratio >= 100) return `${formatNumber(Math.round(ratio), { maxDecimals: 0, lang })}×`
+  if (ratio >= 10) return `${formatNumber(ratio, { maxDecimals: 1, minDecimals: 1, lang })}×`
+  return `${formatNumber(ratio, { maxDecimals: 2, minDecimals: 2, lang })}×`
 }
 
 /** Filter alerts by same-supplier vs supplier-switch mode while preserving cost-impact DESC order. */
@@ -90,11 +89,15 @@ export function summarizePriceAlerts(alerts: PriceAlert[], outliers: PriceOutlie
   }
 }
 
-/** Human-readable supplier display (shows "old → new" on supplier switch). */
-export function formatSupplierLabel(alert: Pick<PriceAlert, 'supplier_changed' | 'baseline_supplier' | 'last_supplier'>): string {
-  const cur = alert.last_supplier?.trim() || '—'
-  if (alert.supplier_changed && alert.baseline_supplier?.trim() && alert.baseline_supplier.trim() !== cur) {
-    return `${alert.baseline_supplier.trim()} → ${cur}`
+/** Human-readable supplier display (shows "old → new" on supplier switch; localized fallback when missing). */
+export function formatSupplierLabel(
+  alert: Pick<PriceAlert, 'supplier_changed' | 'baseline_supplier' | 'last_supplier'>,
+  lang?: Lang,
+): string {
+  const cur = formatSupplierName(alert.last_supplier, lang)
+  const baseRaw = alert.baseline_supplier?.trim()
+  if (alert.supplier_changed && baseRaw && baseRaw !== '—' && baseRaw !== '-' && baseRaw !== cur) {
+    return `${baseRaw} → ${cur}`
   }
   return cur
 }
