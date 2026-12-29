@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react'
-import { AlertTriangle, ArrowRight } from 'lucide-react'
+import { Fragment, useMemo, useState } from 'react'
+import { AlertTriangle, ArrowRight, ChevronDown, ChevronRight } from 'lucide-react'
 import type { Lang } from '@/lib/i18n'
-import { fmtShortDate, formatSupplierName, huf } from '@/lib/format'
-import type { PriceAlert, PriceAlertMeta, PriceOutlier } from '@/lib/analytics'
+import { fmtShortDate, formatSupplierName, huf, num } from '@/lib/format'
+import type { PriceAlert, PriceAlertMeta, PriceAlertSupplier, PriceOutlier } from '@/lib/analytics'
 import { Badge, Button, Card, Empty, Segmented } from '@/ui/primitives'
 import type { L } from './labels'
 import {
@@ -11,6 +11,7 @@ import {
   formatPriceUnit,
   formatSignedHuf,
   formatSignedPct,
+  formatStdUnit,
   formatSupplierLabel,
   formatUnitAmount,
   summarizePriceAlerts,
@@ -18,6 +19,14 @@ import {
 } from './priceAlerts'
 
 const OUTLIER_PREVIEW_LIMIT = 8
+
+function breakdownSupplierTitle(s: PriceAlertSupplier, L: L): string {
+  if (s.is_blank_supplier || !s.supplier_name?.trim()) return L('psBlankSupplier')
+  if (s.supplier_changed && s.baseline_supplier?.trim() && s.baseline_supplier.trim() !== s.supplier_name.trim()) {
+    return `${s.baseline_supplier.trim()} → ${s.supplier_name.trim()}`
+  }
+  return s.supplier_name.trim()
+}
 
 export function PriceSurgeSection({
   L,
@@ -34,14 +43,17 @@ export function PriceSurgeSection({
 }) {
   const [mode, setMode] = useState<AlertFilterMode>('all')
   const [showAllOutliers, setShowAllOutliers] = useState(false)
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({})
 
   const summary = useMemo(() => summarizePriceAlerts(alerts, outliers), [alerts, outliers])
   const visibleAlerts = useMemo(() => filterPriceAlerts(alerts, mode), [alerts, mode])
   const visibleOutliers = showAllOutliers ? outliers : outliers.slice(0, OUTLIER_PREVIEW_LIMIT)
 
+  const toggleRow = (key: string) => setExpanded(prev => ({ ...prev, [key]: !prev[key] }))
+
   return (
     <>
-      {/* Main Price-Rise Alerts card (ranked by est. 90-day extra cost Ft) */}
+      {/* Main Price-Rise Alerts card (ranked by summed per-supplier est. 90-day extra cost Ft) */}
       <Card style={{ marginTop: 14 }}>
         <div className="ps-head">
           <div className="ps-title-wrap">
@@ -64,7 +76,9 @@ export function PriceSurgeSection({
             />
           )}
         </div>
-        <p className="muted small ps-hint">{L('psRulesHint')}</p>
+        <p className="muted small ps-hint">
+          {L('psRulesHint')} · <b>{L('psImpactSub')}</b>
+        </p>
 
         {!summary.total ? (
           <Empty title={L('noAlerts')} />
@@ -81,48 +95,141 @@ export function PriceSurgeSection({
                     <th>{L('psColUnit')}</th>
                     <th className="num">{L('psColPriceFlow')}</th>
                     <th className="num">{L('psColRise')}</th>
-                    <th className="num">{L('psColImpact')}</th>
+                    <th className="num">
+                      <div>{L('psColImpact')}</div>
+                      <div className="ps-th-sub">{L('psImpactSub')}</div>
+                    </th>
                     <th>{L('psColSupplier')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {visibleAlerts.map((a, idx) => {
+                    const rowKey = `${a.ingredient_name}::${a.std_unit}`
                     const unitLbl = formatPriceUnit(a.std_unit, lang)
+                    const qtyUnitLbl = formatStdUnit(a.std_unit, lang)
                     const supLbl = formatSupplierLabel(a, lang)
+                    const bd = a.supplier_breakdown ?? []
+                    const hasBd = bd.length > 0
+                    const isOpen = !!expanded[rowKey]
+                    const hikeCount = a.hiking_supplier_count ?? 1
                     return (
-                      <tr key={`${a.ingredient_name}-${a.std_unit}-${idx}`}>
-                        <td>
-                          <div className="ps-ing-cell">
-                            <span className={`sev-${a.severity}`} aria-hidden>●</span>
-                            <div className="ps-ing-text">
-                              <span className="ps-ing-name">{a.ingredient_name}</span>
-                              <span className="muted small">
-                                {fmtShortDate(a.last_at)} · {L('psPriorDays').replace('{n}', String(a.prior_days))}
-                              </span>
+                      <Fragment key={`${rowKey}-${idx}`}>
+                        <tr
+                          className={hasBd ? 'ps-expandable-row' : undefined}
+                          onClick={hasBd ? () => toggleRow(rowKey) : undefined}
+                        >
+                          <td>
+                            <div className="ps-ing-cell">
+                              {hasBd ? (
+                                <button
+                                  type="button"
+                                  className="ps-exp-btn"
+                                  aria-expanded={isOpen}
+                                  aria-label={L('psSupBreakdownBtn').replace('{n}', String(bd.length))}
+                                  onClick={e => { e.stopPropagation(); toggleRow(rowKey) }}
+                                >
+                                  {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                                </button>
+                              ) : (
+                                <span className={`sev-${a.severity}`} aria-hidden>●</span>
+                              )}
+                              <div className="ps-ing-text">
+                                <span className="ps-ing-name">
+                                  <span className={`sev-${a.severity}`} aria-hidden style={{ marginRight: 5 }}>●</span>
+                                  {a.ingredient_name}
+                                </span>
+                                <span className="muted small">
+                                  {fmtShortDate(a.last_at)} · {L('psPriorDays').replace('{n}', String(a.prior_days))}
+                                  {bd.length > 1 && ` · ${L('psSupBreakdownBtn').replace('{n}', String(bd.length))}`}
+                                </span>
+                              </div>
                             </div>
-                          </div>
-                        </td>
-                        <td><span className="ps-unit-pill">{unitLbl}</span></td>
-                        <td className="num ps-nowrap">
-                          <span className="muted">{formatUnitAmount(a.baseline_price, lang)}</span>
-                          <ArrowRight size={13} className="ps-arrow" aria-hidden />
-                          <b>{formatUnitAmount(a.last_price, lang)}</b>
-                        </td>
-                        <td className={`num ps-nowrap ${(a.pct_change ?? 0) >= 20 ? 'text-bad' : 'text-warn'}`}>
-                          <b>{formatSignedPct(a.pct_change, lang)}</b>
-                        </td>
-                        <td className="num ps-nowrap">
-                          <b className="text-bad">{formatSignedHuf(a.est_cost_impact, lang)}</b>
-                        </td>
-                        <td>
-                          <div className="ps-sup-cell">
-                            <span className="ps-sup-name">{supLbl}</span>
-                            {a.supplier_changed && (
-                              <Badge tone="info" className="ps-switch-badge">{L('psSwitchTag')}</Badge>
+                          </td>
+                          <td><span className="ps-unit-pill">{unitLbl}</span></td>
+                          <td className="num ps-nowrap">
+                            <span className="muted">{formatUnitAmount(a.baseline_price, lang)}</span>
+                            <ArrowRight size={13} className="ps-arrow" aria-hidden />
+                            <b>{formatUnitAmount(a.last_price, lang)}</b>
+                          </td>
+                          <td className={`num ps-nowrap ${(a.pct_change ?? 0) >= 20 ? 'text-bad' : 'text-warn'}`}>
+                            <b>{formatSignedPct(a.pct_change, lang)}</b>
+                          </td>
+                          <td className="num ps-nowrap">
+                            <b className="text-bad">{formatSignedHuf(a.est_cost_impact, lang)}</b>
+                            {hikeCount > 1 && (
+                              <div className="muted small">{L('psSupHikeBadge').replace('{n}', String(hikeCount))}</div>
                             )}
-                          </div>
-                        </td>
-                      </tr>
+                          </td>
+                          <td>
+                            <div className="ps-sup-cell">
+                              <span className="ps-sup-name">{supLbl}</span>
+                              {a.supplier_changed && (
+                                <Badge tone="info" className="ps-switch-badge">{L('psSwitchTag')}</Badge>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                        {hasBd && isOpen && (
+                          <tr className="ps-bd-row">
+                            <td colSpan={6}>
+                              <div className="ps-bd-wrap">
+                                <table className="table compact ps-bd-table">
+                                  <thead>
+                                    <tr>
+                                      <th>{L('psColSupplier')}</th>
+                                      <th className="num">{L('psColPriceFlow')}</th>
+                                      <th className="num">{L('psColRise')}</th>
+                                      <th className="num">{L('psColQty90')}</th>
+                                      <th className="num">{L('psColImpact')}</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {bd.map((s, si) => (
+                                      <tr key={`${rowKey}-s-${si}`} className={s.is_hike ? undefined : 'muted'}>
+                                        <td>
+                                          <div className="ps-sup-cell">
+                                            <span className="ps-sup-name">{breakdownSupplierTitle(s, L)}</span>
+                                            {s.supplier_changed && s.is_hike && (
+                                              <Badge tone="info" className="ps-switch-badge">{L('psSwitchTag')}</Badge>
+                                            )}
+                                            {s.is_blank_supplier && (
+                                              <span className="small muted">{L('psBlankNote')}</span>
+                                            )}
+                                          </div>
+                                        </td>
+                                        <td className="num ps-nowrap">
+                                          {s.is_blank_supplier || s.last_price == null ? (
+                                            '—'
+                                          ) : s.baseline_price != null ? (
+                                            <>
+                                              <span className="muted">{formatUnitAmount(s.baseline_price, lang)}</span>
+                                              <ArrowRight size={12} className="ps-arrow" aria-hidden />
+                                              <b>{formatUnitAmount(s.last_price, lang)}</b>
+                                            </>
+                                          ) : (
+                                            <span>{formatUnitAmount(s.last_price, lang)}</span>
+                                          )}
+                                        </td>
+                                        <td className={`num ps-nowrap ${s.is_hike ? ((s.pct_change ?? 0) >= 20 ? 'text-bad' : 'text-warn') : 'muted'}`}>
+                                          {s.is_blank_supplier || s.pct_change == null ? '—' : formatSignedPct(s.pct_change, lang)}
+                                        </td>
+                                        <td className="num ps-nowrap">
+                                          {num(s.qty90, 2, lang)} {qtyUnitLbl}
+                                        </td>
+                                        <td className="num ps-nowrap">
+                                          {s.is_hike && s.est_cost_impact > 0
+                                            ? <b className="text-bad">{formatSignedHuf(s.est_cost_impact, lang)}</b>
+                                            : <span className="muted small">{L('psUncounted')}</span>}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
                     )
                   })}
                 </tbody>
@@ -132,10 +239,16 @@ export function PriceSurgeSection({
             {/* Mobile card list (< 720px, zero horizontal scroll at 360/390px) */}
             <div className="ps-mobile">
               {visibleAlerts.map((a, idx) => {
+                const rowKey = `${a.ingredient_name}::${a.std_unit}`
                 const unitLbl = formatPriceUnit(a.std_unit, lang)
-                const supLbl = formatSupplierLabel(a)
+                const qtyUnitLbl = formatStdUnit(a.std_unit, lang)
+                const supLbl = formatSupplierLabel(a, lang)
+                const bd = a.supplier_breakdown ?? []
+                const hasBd = bd.length > 0
+                const isOpen = !!expanded[rowKey]
+                const hikeCount = a.hiking_supplier_count ?? 1
                 return (
-                  <div className="ps-item" key={`${a.ingredient_name}-${a.std_unit}-${idx}`}>
+                  <div className="ps-item" key={`${rowKey}-${idx}`}>
                     <div className="ps-item-top">
                       <div className="ps-item-title">
                         <span className={`sev-${a.severity}`} aria-hidden>●</span>
@@ -159,8 +272,55 @@ export function PriceSurgeSection({
                       {a.supplier_changed && (
                         <Badge tone="info" className="ps-switch-badge">{L('psSwitchTag')}</Badge>
                       )}
+                      {hikeCount > 1 && (
+                        <Badge tone="warn" className="ps-switch-badge">{L('psSupHikeBadge').replace('{n}', String(hikeCount))}</Badge>
+                      )}
                       <span className="muted small ps-item-date">{fmtShortDate(a.last_at)}</span>
                     </div>
+                    {hasBd && (
+                      <div className="ps-mobile-bd-bar">
+                        <button
+                          type="button"
+                          className="link-btn small ps-mobile-bd-btn"
+                          aria-expanded={isOpen}
+                          onClick={() => toggleRow(rowKey)}
+                        >
+                          {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                          <span>{L('psSupBreakdownBtn').replace('{n}', String(bd.length))}</span>
+                        </button>
+                      </div>
+                    )}
+                    {hasBd && isOpen && (
+                      <div className="ps-mobile-bd">
+                        {bd.map((s, si) => (
+                          <div key={`${rowKey}-ms-${si}`} className={`ps-mobile-bd-item${s.is_hike ? '' : ' muted'}`}>
+                            <div className="ps-mobile-bd-top">
+                              <span className="ps-sup-name">{breakdownSupplierTitle(s, L)}</span>
+                              {s.is_hike && s.est_cost_impact > 0
+                                ? <b className="text-bad ps-nowrap">{formatSignedHuf(s.est_cost_impact, lang)}</b>
+                                : <span className="small muted ps-nowrap">{L('psUncounted')}</span>}
+                            </div>
+                            <div className="ps-mobile-bd-sub small">
+                              {s.is_blank_supplier ? (
+                                <span>{num(s.qty90, 2, lang)} {qtyUnitLbl} · {L('psBlankNote')}</span>
+                              ) : (
+                                <>
+                                  <span className="ps-nowrap">
+                                    {s.baseline_price != null ? `${formatUnitAmount(s.baseline_price, lang)} → ` : ''}
+                                    {formatUnitAmount(s.last_price, lang)} {unitLbl}
+                                    {s.pct_change != null ? ` (${formatSignedPct(s.pct_change, lang)})` : ''}
+                                  </span>
+                                  <span className="ps-nowrap">{num(s.qty90, 2, lang)} {qtyUnitLbl}</span>
+                                </>
+                              )}
+                            </div>
+                            {s.supplier_changed && s.is_hike && (
+                              <Badge tone="info" className="ps-switch-badge">{L('psSwitchTag')}</Badge>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )
               })}
