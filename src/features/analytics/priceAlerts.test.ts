@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PriceAlert, PriceOutlier } from '@/lib/analytics'
+import { ANALYTICS_DICTS } from './labels'
 import {
   filterPriceAlerts,
   formatOutlierRatio,
@@ -135,5 +136,15 @@ describe('filtering, sorting, and summarizing alerts', () => {
     expect(s.outlierCount).toBe(1)
     expect(s.totalExtraCost).toBe(292669 + 75136 + 46679)
     expect(s.sameSupplierExtraCost).toBe(292669 + 46679)
+  })
+
+  it('exposes trilingual per-supplier impact methodology note and breakdown labels', () => {
+    for (const lang of ['zh', 'hu', 'en'] as const) {
+      expect(ANALYTICS_DICTS[lang].psImpactSub).toBeTruthy()
+      expect(ANALYTICS_DICTS[lang].psBlankSupplier).toBeTruthy()
+      expect(ANALYTICS_DICTS[lang].psBlankNote).toBeTruthy()
+      expect(ANALYTICS_DICTS[lang].psUncounted).toBeTruthy()
+    }
+    expect(ANALYTICS_DICTS.zh.psImpactSub).toBe('按各供应商自己的进货量估算')
   })
 })

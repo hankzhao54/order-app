@@ -67,6 +67,21 @@ export interface SalesTrend { from: string; to: string; bucket: string; series: 
 export interface TopItem { item: string; qty: number; gross: number; lines: number }
 export interface HourPoint { hour: number; receipts: number; gross: number }
 
+export interface PriceAlertSupplier {
+  supplier_name: string | null
+  is_blank_supplier: boolean
+  last_at: string | null
+  baseline_price: number | null
+  last_price: number | null
+  pct_change: number | null
+  qty90: number
+  spend90: number
+  prior_days: number
+  baseline_supplier: string | null
+  supplier_changed: boolean
+  is_hike: boolean
+  est_cost_impact: number
+}
 export interface PriceAlert {
   ingredient_name: string
   std_unit: string
@@ -82,6 +97,8 @@ export interface PriceAlert {
   baseline_supplier: string | null
   supplier_changed: boolean
   severity: 'P1' | 'P2'
+  hiking_supplier_count?: number
+  supplier_breakdown?: PriceAlertSupplier[]
 }
 export interface PriceOutlier {
   doc_id: number
