@@ -377,6 +377,12 @@ begin
 end $$;
 revoke all on function analytics.inventory_overview(boolean) from public, anon;
 grant execute on function analytics.inventory_overview(boolean) to authenticated;
+-- 012 created this function owned by the non-superuser `postgres`. It now calls the internal
+-- analytics._stock_activity (owned by supabase_admin and revoked from everyone), which postgres may
+-- not execute. Align the owner with supabase_admin (as inventory_inactive below and every other
+-- ordering/analytics SECURITY DEFINER function already are) so the internal call resolves without
+-- granting that helper to any extra role. The role gate is unchanged (inside scope_warehouses()).
+alter function analytics.inventory_overview(boolean) owner to supabase_admin;
 
 -- The inactive detail list behind the toggle: item, warehouse, qty, book value, days-since-change,
 -- negative flag; biggest book value first; paginated. Same scope + role gate + core5/all11 as the
