@@ -124,6 +124,11 @@ describe('trilingual analytics date preset & food-cost labels', () => {
     'foodCostSingleDayShort',
     'foodCostSingleDay',
     'foodCostSingleDayHint',
+    'foodCostNetBasis',
+    'foodCostNaCk',
+    'foodCostNaNeutral',
+    'purchScopeCk',
+    'purchScopeNeutral',
     'lastPurchaseDoc',
     'purchTrendNote',
   ]
@@ -157,10 +162,41 @@ describe('trilingual analytics date preset & food-cost labels', () => {
     expect(L('r90')).toBe('90天')
     expect(L('foodCostSingleDay')).toContain('单日仅供参考')
     expect(L('foodCostSingleDay')).toContain('数据不完整')
+    expect(L('foodCostNetBasis')).toBe('按未税口径计算')
+    expect(L('foodCostNaCk')).toBe('进货记在中厨，单店不适用')
   })
 })
 
 describe('single-day food-cost reference state & PR #17 compatibility', () => {
+  it('suppresses ratio and traffic light when food_cost_na_reason is set (even on 1-day or green)', () => {
+    const ck = getFoodCostDisplay(
+      { food_cost_pct: null, food_cost_light: 'na', food_cost_complete: false, food_cost_single_day: true, food_cost_na_reason: 'central_kitchen' },
+      { from: '2026-12-28', to: '2026-12-28' },
+    )
+    expect(ck).toMatchObject({
+      mode: 'not_applicable',
+      isNotApplicable: true,
+      naReason: 'central_kitchen',
+      isSingleDay: false,
+      isDataIncomplete: false,
+      showLight: false,
+      tone: 'neutral',
+      light: 'na',
+    })
+
+    const neutral = getFoodCostDisplay(
+      { food_cost_pct: 0.5, food_cost_light: 'green', food_cost_complete: true, food_cost_single_day: false, food_cost_na_reason: 'no_regular_purchases' },
+      { from: '2026-11-29', to: '2026-12-28' },
+    )
+    expect(neutral).toMatchObject({
+      mode: 'not_applicable',
+      isNotApplicable: true,
+      naReason: 'no_regular_purchases',
+      showLight: false,
+      tone: 'neutral',
+      light: 'na',
+    })
+  })
   it('suppresses the traffic light and forces neutral tone for Yesterday (1-day) even when backend says green/red', () => {
     const fc = getFoodCostDisplay(
       { food_cost_pct: 45.2, food_cost_light: 'red', food_cost_complete: true, food_cost_single_day: false },
