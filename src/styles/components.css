@@ -198,6 +198,129 @@
 .skel-line { height: 12px; border-radius: 6px; background: linear-gradient(90deg, var(--surface-3) 0%, var(--surface-2) 50%, var(--surface-3) 100%); background-size: 200% 100%; animation: shimmer 1.3s infinite linear; }
 @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 
+/* ---------- hu-zh inline display & admin edit popover ---------- */
+.hu-zh-wrap {
+  display: inline;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+/* Prevent clipping of bilingual text & pencil inside narrow alt rows (only matches in zh mode) */
+.item-alt:has(.hu-zh-wrap),
+.rcard-alt:has(.hu-zh-wrap) {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.35;
+}
+/* Keep table cells with bilingual names wide enough so text never stacks 1 char per line;
+   the enclosing .table-wrap / .card:has(> table.table) handles horizontal scroll on 360/390px. */
+.table td:has(.hu-zh-wrap) {
+  min-width: 150px;
+}
+.hu-zh-tr {
+  color: var(--text-3);
+  font-size: 0.86em;
+  font-weight: 400;
+}
+.hu-zh-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  margin-left: 4px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 2px 4px;
+  border-radius: 6px;
+  color: var(--text-3);
+  opacity: 0.55;
+  cursor: pointer;
+  transition: opacity 0.15s, background 0.15s, color 0.15s;
+}
+.hu-zh-edit-btn:hover,
+.hu-zh-edit-btn:focus-visible {
+  opacity: 1;
+  background: var(--surface-3);
+  color: var(--accent);
+  outline: none;
+}
+@media (pointer: coarse) {
+  .hu-zh-edit-btn {
+    opacity: 0.8;
+    min-width: 28px;
+    min-height: 28px;
+  }
+}
+.hu-zh-pop {
+  position: fixed;
+  z-index: 120;
+  width: min(320px, calc(100vw - 20px));
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.hu-zh-pop-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.hu-zh-pop-src {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hu-zh-pop-icon {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.hu-zh-pop-icon:hover { background: var(--surface-3); color: var(--text); }
+.hu-zh-pop-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.hu-zh-pop-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 34px;
+  padding: 5px 9px;
+  font-size: 14px;
+}
+.hu-zh-pop-save,
+.hu-zh-pop-del {
+  flex: none;
+  padding: 0 9px;
+  min-height: 34px;
+}
+.hu-zh-pop-err {
+  font-size: 12px;
+  color: var(--bad);
+  line-height: 1.35;
+}
+.hu-zh-pop-hint {
+  font-size: 11px;
+  color: var(--text-3);
+}
+
 /* ---------- sheet (modal) ---------- */
 .sheet-backdrop { position: fixed; inset: 0; background: rgba(15, 18, 22, 0.45); z-index: 60; display: flex; align-items: flex-end; justify-content: center; animation: fade 0.15s var(--ease); }
 .sheet:focus { outline: none; }

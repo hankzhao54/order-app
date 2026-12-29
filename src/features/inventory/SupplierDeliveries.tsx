@@ -7,11 +7,13 @@ import { useI18n, itemName } from '@/lib/i18n'
 import { useCatalog, useItemUnits, useSuppliers } from '@/lib/refdata'
 import { useLiveQueries } from '@/lib/query'
 import { QK, useAction } from '@/lib/useAction'
-import { fmtDate, fmtDateTime, huf, matches, num } from '@/lib/format'
+import { fmtDate, fmtDateTime, huf, num } from '@/lib/format'
+import { matchesWithZh, useTranslations } from '@/lib/translations'
 import { todayISO } from '@/lib/dates'
 import { packPrice, parseQty, priceChange, receiptTotals, unitsFor, type PackUnit } from '@/lib/purchasing'
 import { useFeedback } from '@/ui/feedback'
 import { Badge, Button, Card, Empty, Field, Input, Select, Skeleton } from '@/ui/primitives'
+import { HuName } from '@/ui/HuName'
 import { Sheet } from '@/ui/Sheet'
 import type { CatalogItem } from '@/lib/types'
 
@@ -66,6 +68,7 @@ interface DraftLine { key: number; item: CatalogItem; units: PackUnit[]; unit: s
 
 function NewReceiptSheet({ locId, locName, recent, onClose }: { locId: string; locName: string; recent: api.GoodsReceipt[]; onClose: () => void }) {
   const { t, lang } = useI18n()
+  const trans = useTranslations()
   const fb = useFeedback()
   const catalog = useCatalog()
   const suppliers = useSuppliers()
@@ -90,7 +93,7 @@ function NewReceiptSheet({ locId, locName, recent, onClose }: { locId: string; l
 
   const sups = useMemo(() => [...(suppliers.data ?? [])].filter(s => s.name !== 'test')
     .sort((a, b) => Number(b.is_active) - Number(a.is_active) || a.name.localeCompare(b.name)), [suppliers.data])
-  const hits = q.trim().length < 2 ? [] : (catalog.data ?? []).filter(c => matches([c.name_en, c.name_hu], q)).slice(0, 12)
+  const hits = q.trim().length < 2 ? [] : (catalog.data ?? []).filter(c => matchesWithZh([c.name_en, c.name_hu], q, trans.index, 'catalog_item')).slice(0, 12)
 
   function add(item: CatalogItem) {
     const packs = packsBy.get(item.id) ?? []
@@ -148,7 +151,7 @@ function NewReceiptSheet({ locId, locName, recent, onClose }: { locId: string; l
       </div>
       {hits.length > 0 && (
         <div className="chips mt-1">
-          {hits.map(c => <button key={c.id} type="button" className="tally-chip add-chip" onClick={() => add(c)}>+ {itemName(lang, c)}</button>)}
+          {hits.map(c => <button key={c.id} type="button" className="tally-chip add-chip" onClick={() => add(c)}>+ <HuName text={itemName(lang, c)} sourceHu={c.name_hu} entityType="catalog_item" editable={false} /></button>)}
         </div>
       )}
 
@@ -160,7 +163,7 @@ function NewReceiptSheet({ locId, locName, recent, onClose }: { locId: string; l
             return (
               <div key={l.key} className="gr-line">
                 <div className="gr-line-head">
-                  <b className="grow">{itemName(lang, l.item)}</b>
+                  <b className="grow"><HuName text={itemName(lang, l.item)} sourceHu={l.item.name_hu} entityType="catalog_item" /></b>
                   <button type="button" className="icon-btn" aria-label={t('common.remove')} onClick={() => setLines(ls => ls.filter(x => x.key !== l.key))}><Trash2 size={16} /></button>
                 </div>
                 <div className="gr-line-fields">
@@ -223,7 +226,7 @@ function ReceiptSheet({ receipt: r, byId, onClose }: { receipt: api.GoodsReceipt
           <tbody>
             {r.lines.map(l => (
               <tr key={l.id}>
-                <td>{itemName(lang, byId.get(l.catalog_item_id))}</td>
+                <td><HuName text={itemName(lang, byId.get(l.catalog_item_id))} sourceHu={byId.get(l.catalog_item_id)?.name_hu} entityType="catalog_item" /></td>
                 <td className="num">{num(l.qty)} {l.unit_name}</td>
                 <td className="num">{huf(l.unit_price_net)} <span className="muted small">{l.vat_rate}%</span></td>
                 <td className="num">{huf(l.qty * l.unit_price_net)}</td>

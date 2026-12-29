@@ -12,6 +12,7 @@ import { fmtDate, fmtDateTime, qtyUnit } from '@/lib/format'
 import { addDays, todayISO, zonedMidnightISO } from '@/lib/dates'
 import { useFeedback } from '@/ui/feedback'
 import { Badge, Button, Card, Empty, Skeleton } from '@/ui/primitives'
+import { HuName } from '@/ui/HuName'
 import type { OrderWithLines } from '@/lib/types'
 import type { TopUp } from './CartPanel'
 
@@ -70,7 +71,7 @@ export function MyOrders({ locationId, onTopUp }: { locationId: string; onTopUp:
                 <ul className="line-list">
                   {o.items.map(i => (
                     <li key={i.id}>
-                      <span className="grow">{i.item_name_snapshot}</span>
+                      <span className="grow"><HuName text={i.item_name_snapshot} entityType="catalog_item" /></span>
                       <span className="mono">
                         {i.dispatch_status === 'short' ? `${qtyUnit(i.fulfilled_qty)} / ${qtyUnit(i.quantity, i.unit_snapshot)}` : qtyUnit(i.quantity, i.unit_snapshot)}
                       </span>

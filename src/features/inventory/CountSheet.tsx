@@ -9,6 +9,7 @@ import { fmtDate, num } from '@/lib/format'
 import { todayISO } from '@/lib/dates'
 import { useFeedback } from '@/ui/feedback'
 import { Badge, Button, Field, Input, Stepper } from '@/ui/primitives'
+import { HuName } from '@/ui/HuName'
 import { Sheet } from '@/ui/Sheet'
 import type { CatalogItem } from '@/lib/types'
 
@@ -72,7 +73,7 @@ export function CountSheet({ item, locationId, isCentral, locationName, onClose,
     <Sheet
       open
       onClose={onClose}
-      title={<div><div>{name}</div><div className="muted small">{locationName} · {t('inv.system', { qty: `${num(item.qty)} ${unit}` })}</div></div>}
+      title={<div><div><HuName text={name} sourceHu={item.spec.name_hu} entityType="catalog_item" /></div><div className="muted small">{locationName} · {t('inv.system', { qty: `${num(item.qty)} ${unit}` })}</div></div>}
       footer={<>
         <Button variant="ghost" className="text-bad" onClick={removeItem}>{t('inv.removeItem')}</Button>
         <span className="grow" />

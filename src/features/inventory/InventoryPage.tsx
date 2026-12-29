@@ -9,10 +9,12 @@ import { useLiveQueries } from '@/lib/query'
 import { QK, useAction } from '@/lib/useAction'
 import { contentTotal, isLow, worstExpiry } from '@/lib/inventory'
 import { useStockActivity, useAllStockActivity, type ItemActivity } from '@/lib/activity'
-import { matches, num } from '@/lib/format'
+import { num } from '@/lib/format'
+import { matchesWithZh, useTranslations } from '@/lib/translations'
 import { downloadCSV } from '@/lib/csv'
 import { todayISO } from '@/lib/dates'
 import { Badge, Button, Card, Empty, Input, PageHeader, Segmented, Select, Skeleton } from '@/ui/primitives'
+import { HuName } from '@/ui/HuName'
 import type { CatalogItem } from '@/lib/types'
 import { CountSheet, type StockItem } from './CountSheet'
 import { StocktakeSession, StocktakeStart } from './StocktakePanel'
@@ -47,6 +49,7 @@ export default function InventoryPage() {
 function Stocktake() {
   const { t, lang } = useI18n()
   const { can, locationId } = useAuth()
+  const trans = useTranslations()
   const locations = useLocations()
   const catalog = useCatalog()
   const cats = useCategories()
@@ -84,7 +87,7 @@ function Stocktake() {
   const inactiveN = inactiveItems.length
   const inactiveNeg = inactiveItems.filter(i => i.qty < 0).length
   // inactive rows are hidden unless the toggle is on OR the user is searching (so they stay findable)
-  const filtered = items.filter(i => matches([i.spec.name_en, i.spec.name_hu, i.storage], q)
+  const filtered = items.filter(i => matchesWithZh([i.spec.name_en, i.spec.name_hu, i.storage], q, trans.index, 'catalog_item')
     && (!onlyOpen || !counted[i.spec.id]) && (showInactive || !!q || !inact(i.spec.id)))
   const groups = useMemo(() => {
     const m = new Map<string, StockItem[]>()
@@ -97,7 +100,7 @@ function Stocktake() {
   }, [filtered, groupBy, catName, t])
 
   const inList = new Set(items.map(i => i.spec.id))
-  const addable = (catalog.data ?? []).filter(c => !inList.has(c.id) && matches([c.name_en, c.name_hu], q))
+  const addable = (catalog.data ?? []).filter(c => !inList.has(c.id) && matchesWithZh([c.name_en, c.name_hu], q, trans.index, 'catalog_item'))
   const countedN = items.filter(i => counted[i.spec.id]).length
   const current = editing ? items.find(i => i.spec.id === editing) ?? null : null
 
@@ -147,7 +150,7 @@ function Stocktake() {
           <p className="muted small">{t('inv.addHint', { loc: loc?.name_en || '' })}</p>
           <div className="chips">
             {addable.slice(0, 80).map(c => (
-              <button key={c.id} type="button" className="tally-chip add-chip" onClick={() => run(() => api.addToStockList(locId, c.id))}>+ {itemName(lang, c)}</button>
+              <button key={c.id} type="button" className="tally-chip add-chip" onClick={() => run(() => api.addToStockList(locId, c.id))}>+ <HuName text={itemName(lang, c)} sourceHu={c.name_hu} entityType="catalog_item" editable={false} /></button>
             ))}
             {!addable.length && <span className="muted small">{t('inv.allAdded')}</span>}
           </div>
@@ -174,7 +177,7 @@ function Stocktake() {
                   <button type="button" key={i.spec.id} className={`inv-row${counted[i.spec.id] ? ' counted' : ''}${a?.is_inactive ? ' inactive' : ''}`} onClick={() => setEditing(i.spec.id)}>
                     <span className="inv-check">{counted[i.spec.id] && <Check size={16} />}</span>
                     <span className="grow">
-                      <span className="inv-name">{itemName(lang, i.spec)}</span>
+                      <span className="inv-name"><HuName text={itemName(lang, i.spec)} sourceHu={i.spec.name_hu} entityType="catalog_item" /></span>
                       <span className="row gap-1 wrap">
                         {low && <Badge tone="warn">{t('inv.low')}</Badge>}
                         {exp.level === 'expired' && <Badge tone="bad"><AlertTriangle size={12} /> {t('inv.expired')}</Badge>}
@@ -210,6 +213,7 @@ function Stocktake() {
 
 function Overview() {
   const { t, lang } = useI18n()
+  const trans = useTranslations()
   const locations = useLocations()
   const catalog = useCatalog()
   const all = useQuery({ queryKey: [...QK.stock, 'all'], queryFn: api.listAllStock })
@@ -236,10 +240,10 @@ function Overview() {
       const rowInactive = locs.length > 0 && locs.every(loc => act.map.get(`${loc}:${id}`)?.is_inactive)
       const rowNeg = rowInactive && Object.values(bySite).some(v => v < 0)
       return [{ spec, bySite, total, rowInactive, rowNeg }]
-    }).filter(r => matches([r.spec.name_en, r.spec.name_hu], q))
+    }).filter(r => matchesWithZh([r.spec.name_en, r.spec.name_hu], q, trans.index, 'catalog_item'))
       .filter(r => !onlyLow || Object.values(r.bySite).some(v => isLow(v, r.spec.reorder_level)))
       .sort((a, b) => itemName(lang, a.spec).localeCompare(itemName(lang, b.spec)))
-  }, [all.data, byId, q, onlyLow, lang, act.map])
+  }, [all.data, byId, q, onlyLow, lang, act.map, trans.index])
   const inactiveN = allRows.filter(r => r.rowInactive).length
   const inactiveNeg = allRows.filter(r => r.rowNeg).length
   const rows = allRows.filter(r => showInactive || !!q || !r.rowInactive)
@@ -283,7 +287,7 @@ function Overview() {
             <tbody>
               {rows.map(r => (
                 <tr key={r.spec.id} className={r.rowInactive ? 'row-inactive' : undefined}>
-                  <td>{itemName(lang, r.spec)} <span className="muted small">{r.spec.stock_unit}</span>
+                  <td><HuName text={itemName(lang, r.spec)} sourceHu={r.spec.name_hu} entityType="catalog_item" /> <span className="muted small">{r.spec.stock_unit}</span>
                     {r.rowInactive && <span className="inactive-badge" style={{ marginLeft: 6 }}>{t('inv.inactiveBadge', { n: maxDays(r.bySite, r.spec.id, act.map) })}</span>}
                   </td>
                   {sites.map(s => {

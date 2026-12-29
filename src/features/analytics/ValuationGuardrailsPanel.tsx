@@ -5,6 +5,7 @@ import { fmtShortDate, formatNumber, huf, hufUnit, num } from '@/lib/format'
 import { useI18n } from '@/lib/i18n'
 import * as an from '@/lib/analytics'
 import { Badge, Button, Card, Empty, Segmented, Skeleton, Stat } from '@/ui/primitives'
+import { HuName } from '@/ui/HuName'
 import type { L } from './labels'
 import { shareOfBookPct } from './valuationGuardrails'
 
@@ -221,8 +222,8 @@ export function ValuationGuardrailsPanel({ L, scope, all, setAll, guardrails: g 
                           </td>
                           <td>{r.warehouse_name ?? r.warehouse_id}</td>
                           <td>
-                            <div className="vg-ing-name">{r.ingredient_name}</div>
-                            {r.group_name && <div className="muted small">{r.group_name}</div>}
+                            <div className="vg-ing-name"><HuName text={r.ingredient_name} entityType="ingredient" /></div>
+                            {r.group_name && <div className="muted small"><HuName text={r.group_name} entityType="ingredient_group" /></div>}
                           </td>
                           <td className="num">{num(r.qty, 2, lang)} <span className="muted small">{r.unit}</span></td>
                           <td className="num">{r.qty > 0 ? hufUnit(r.valuation_unit_price, lang) : '—'}</td>

@@ -14,6 +14,7 @@ import { categoryColor, categoryLabel, ingName, prettyNumber, recipeAltName, rec
 import { fmtDateTime } from '@/lib/format'
 import { useFeedback } from '@/ui/feedback'
 import { Badge, Button, Card, Empty, Skeleton } from '@/ui/primitives'
+import { HuName } from '@/ui/HuName'
 import { Sheet } from '@/ui/Sheet'
 import { RK, usePrepList, useRecent, useRecipeCategories, useRecipeFavorites } from './hooks'
 
@@ -89,8 +90,8 @@ export default function RecipeDetailPage() {
       <div className="recipe-head">
         <span className="cat-chip on static" style={{ ['--cat' as string]: col }}><span className="cat-dot" /> {categoryLabel(cats.data ?? [], r.category, lang)}</span>
         {r.status === 'draft' && <Badge tone="warn">{t('rec.draft')}</Badge>}
-        <h1 className="recipe-title">{name}</h1>
-        {alt && <div className="muted">{alt}</div>}
+        <h1 className="recipe-title">{alt ? name : <HuName text={name} sourceHu={r.hu_name} entityType="catalog_item" />}</h1>
+        {alt && <div className="muted">{lang === 'zh' ? <HuName text={alt} entityType="catalog_item" /> : alt}</div>}
         <div className="muted small">{t('rec.by', { name: r.author_name || '—' })}{r.updated_at ? ` · ${t('rec.updated', { at: fmtDateTime(r.updated_at) })}` : ''}</div>
         {r.allergens?.length > 0 && (
           <div className="chips mt-1">
@@ -109,7 +110,7 @@ export default function RecipeDetailPage() {
       {(products.data ?? []).length > 0 && (
         <Card className="linked-products">
           <Package size={16} />
-          <span className="grow">{t('rec.orderedAs')} {(products.data ?? []).map(p => <b key={p.id}>{itemName(lang, p)}{p.order_unit ? ` (${p.order_unit})` : ''}</b>)}</span>
+          <span className="grow">{t('rec.orderedAs')} {(products.data ?? []).map(p => <b key={p.id}><HuName text={itemName(lang, p)} sourceHu={p.name_hu} entityType="catalog_item" />{p.order_unit ? ` (${p.order_unit})` : ''}</b>)}</span>
         </Card>
       )}
 
@@ -129,7 +130,7 @@ export default function RecipeDetailPage() {
             {r.ingredients.map((ing, i) => (
               <div key={ing.id || i} className="ing">
                 {ing.image ? <img src={ing.image} alt="" onClick={() => setZoom(ing.image!)} /> : <span className="ing-initial">{(ingName(ing, lang) || '·')[0]}</span>}
-                <Link className="ing-name" to={`/recipes?q=${encodeURIComponent(ingName(ing, lang))}`} title={t('rec.usedIn')}>{ingName(ing, lang)}</Link>
+                <Link className="ing-name" to={`/recipes?q=${encodeURIComponent(ingName(ing, lang))}`} title={t('rec.usedIn')}><HuName text={ingName(ing, lang)} sourceHu={ing.name} entityType="ingredient" /></Link>
                 <span className={`ing-qty${mult !== 1 ? ' scaled' : ''}`}>{scaleQty(ing.qty, mult)}</span>
               </div>
             ))}

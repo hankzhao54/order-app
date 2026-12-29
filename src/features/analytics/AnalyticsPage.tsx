@@ -5,6 +5,7 @@ import { Calendar, Info } from 'lucide-react'
 import { useI18n, type Lang } from '@/lib/i18n'
 import { huf, hufUnit, num, qtyUnit, fmtShortDate, fmtDate, formatNumber, formatSupplierName } from '@/lib/format'
 import { Button, Card, Empty, PageHeader, Segmented, Select, Skeleton, Stat } from '@/ui/primitives'
+import { HuName } from '@/ui/HuName'
 import * as an from '@/lib/analytics'
 import { useL, movementLabel } from './labels'
 import { issueText, severityText } from './dqText'
@@ -287,7 +288,7 @@ function Sales({ L, scope }: Props) {
               <thead><tr><th>{L('topItems')}</th><th className="num">{L('qty')}</th><th className="num">{L('revenue')}</th><th className="w-bar" /></tr></thead>
               <tbody>
                 {topItems.map(i => (
-                  <tr key={i.item}><td>{i.item}</td><td className="num">{num(i.qty)}</td><td className="num"><b>{huf(i.gross)}</b></td>
+                  <tr key={i.item}><td><HuName text={i.item} entityType="product" /></td><td className="num">{num(i.qty)}</td><td className="num"><b>{huf(i.gross)}</b></td>
                     <td><div className="bar"><div style={{ width: `${(i.gross / maxTop) * 100}%` }} /></div></td></tr>
                 ))}
               </tbody>
@@ -421,7 +422,7 @@ function Inventory({ L, scope }: Props) {
                 <tbody>
                   {(inactive.data?.rows ?? []).map((r, idx) => (
                     <tr key={r.warehouse_id + ':' + r.ingredient_name + idx} className={r.negative ? 'row-inactive' : undefined}>
-                      <td>{r.ingredient_name} {r.negative && <span className="sev-P1">●</span>} <span className="muted small">{r.group_name}</span></td>
+                      <td><HuName text={r.ingredient_name} entityType="ingredient" /> {r.negative && <span className="sev-P1">●</span>} {r.group_name && <span className="muted small"><HuName text={r.group_name} entityType="ingredient_group" /></span>}</td>
                       <td>{r.warehouse_name ?? r.warehouse_id}</td>
                       <td className={`num${r.negative ? ' text-bad' : ''}`}>{num(r.qty)} <span className="muted small">{r.unit}</span></td>
                       <td className="num"><b>{huf(r.value)}</b></td>
@@ -461,7 +462,7 @@ function Inventory({ L, scope }: Props) {
           <table className="table" style={{ marginTop: 8 }}>
             <thead><tr><th>{L('byGroup')}</th><th className="num">{L('stockValue')}</th><th className="w-bar" /></tr></thead>
             <tbody>{i.by_group.map(grp => (
-              <tr key={grp.group_name}><td>{grp.group_name}</td><td className="num"><b>{huf(grp.value)}</b></td>
+              <tr key={grp.group_name}><td><HuName text={grp.group_name} entityType="ingredient_group" /></td><td className="num"><b>{huf(grp.value)}</b></td>
                 <td><div className="bar"><div style={{ width: `${(grp.value / maxGrp) * 100}%` }} /></div></td></tr>
             ))}</tbody>
           </table>
@@ -518,7 +519,7 @@ function Inventory({ L, scope }: Props) {
           <table className="table" style={{ marginTop: 8 }}>
             <thead><tr><th>{L('rule')}</th><th>{L('subject')}</th><th>{L('detail')}</th><th>{L('severity')}</th></tr></thead>
             <tbody>{(audit.data?.checks ?? []).filter(c => c.severity !== 'ok').slice(0, 100).map((c, idx) => (
-              <tr key={idx}><td><b>{c.rule}</b> <span className="muted small">{L('aud' + c.rule) !== 'aud' + c.rule ? L('aud' + c.rule) : c.title}</span></td><td>{c.subject}</td><td className="muted small">{formatAuditDetail(c.rule, c.detail, lang)}</td>
+              <tr key={idx}><td><b>{c.rule}</b> <span className="muted small">{L('aud' + c.rule) !== 'aud' + c.rule ? L('aud' + c.rule) : c.title}</span></td><td>{c.rule === 'R2' ? <HuName text={c.subject} entityType="ingredient" /> : c.subject}</td><td className="muted small">{formatAuditDetail(c.rule, c.detail, lang)}</td>
                 <td><span className={c.severity.startsWith('P') ? `sev-${c.severity}` : 'muted'}>
                   {(c.severity === 'P0' || c.severity === 'P1' || c.severity === 'P2') ? severityText(c.severity, lang) : c.severity}
                 </span></td></tr>
@@ -534,6 +535,7 @@ function Inventory({ L, scope }: Props) {
 // its book qty/unit/price, and the book-value amount, with no raw code or English log line.
 function DqCard({ r, L, lang }: { r: an.DqItem; L: (k: string) => string; lang: Lang }) {
   const name = r.identified ? (r.subject ?? '—') : `${L('unidentified')} · ${r.ref ?? '?'}`
+  const canTranslate = r.identified && !!r.subject && (r.subject_type === 'material' || r.subject_type === 'product')
   return (
     <div className="dq-card">
       <div className="dq-top">
@@ -542,7 +544,11 @@ function DqCard({ r, L, lang }: { r: an.DqItem; L: (k: string) => string; lang: 
         <span className="grow" />
         {r.book_value != null && <b className="dq-amt">{huf(r.book_value)}</b>}
       </div>
-      <div className="dq-name">{name}</div>
+      <div className="dq-name">
+        {canTranslate
+          ? <HuName text={r.subject!} entityType={r.subject_type === 'product' ? 'product' : 'ingredient'} />
+          : name}
+      </div>
       <ul className="dq-issues">
         {r.issues.map((is, k) => (
           <li key={k}><span className={`dot sev-${is.severity}`} />{issueText(is, lang)}</li>

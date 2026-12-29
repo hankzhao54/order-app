@@ -6,12 +6,14 @@ import { useI18n, itemName } from '@/lib/i18n'
 import { useCatalog, useCategories, useItemUnits } from '@/lib/refdata'
 import { useLiveQueries } from '@/lib/query'
 import { QK, useAction } from '@/lib/useAction'
-import { fmtDateTime, huf, matches, num } from '@/lib/format'
+import { fmtDateTime, huf, num } from '@/lib/format'
+import { matchesWithZh, useTranslations } from '@/lib/translations'
 import { describeQty, parseQty, round, stocktakeSummary, unitsFor, type PackUnit } from '@/lib/purchasing'
 import { useStockActivity } from '@/lib/activity'
 import { downloadCSV } from '@/lib/csv'
 import { useFeedback } from '@/ui/feedback'
 import { Badge, Button, Card, Empty, Input, Segmented, Select, Skeleton, Stat } from '@/ui/primitives'
+import { HuName } from '@/ui/HuName'
 import { Sheet } from '@/ui/Sheet'
 import type { CatalogItem } from '@/lib/types'
 
@@ -68,6 +70,7 @@ const signedHuf = (v: number) => `${v > 0 ? '+' : ''}${huf(v)}`
 /** The running count: every item on the site's list, tap to enter what is on the shelf. */
 export function StocktakeSession({ st, locName, storage }: { st: api.Stocktake; locName: string; storage: Map<string, string | null> }) {
   const { t, lang } = useI18n()
+  const trans = useTranslations()
   const fb = useFeedback()
   const catalog = useCatalog()
   const cats = useCategories()
@@ -98,7 +101,7 @@ export function StocktakeSession({ st, locName, storage }: { st: api.Stocktake; 
   const rows = all.flatMap(l => {
     const item = byId.get(l.catalog_item_id)
     return item ? [{ l, item }] : []
-  }).filter(r => matches([r.item.name_en, r.item.name_hu], q) && (!onlyOpen || r.l.counted_qty == null || !!q)
+  }).filter(r => matchesWithZh([r.item.name_en, r.item.name_hu], q, trans.index, 'catalog_item') && (!onlyOpen || r.l.counted_qty == null || !!q)
       && (showInactive || !!q || r.l.counted_qty != null || !inactOf(r.l.catalog_item_id)))
     .sort((a, b) => itemName(lang, a.item).localeCompare(itemName(lang, b.item)))
   const groups = useMemo(() => {
@@ -112,7 +115,7 @@ export function StocktakeSession({ st, locName, storage }: { st: api.Stocktake; 
   }, [rows, groupBy, storage, catName, t])
 
   const inList = new Set(all.map(l => l.catalog_item_id))
-  const addable = adding && q.trim().length >= 2 ? (catalog.data ?? []).filter(c => !inList.has(c.id) && matches([c.name_en, c.name_hu], q)).slice(0, 30) : []
+  const addable = adding && q.trim().length >= 2 ? (catalog.data ?? []).filter(c => !inList.has(c.id) && matchesWithZh([c.name_en, c.name_hu], q, trans.index, 'catalog_item')).slice(0, 30) : []
   const current = editing ? all.find(l => l.catalog_item_id === editing) : null
 
   async function finish() {
@@ -171,7 +174,7 @@ export function StocktakeSession({ st, locName, storage }: { st: api.Stocktake; 
       </div>
       {addable.length > 0 && (
         <div className="chips mb-2">
-          {addable.map(c => <button key={c.id} type="button" className="tally-chip add-chip" onClick={() => { setEditing(c.id); setQ('') }}>+ {itemName(lang, c)}</button>)}
+          {addable.map(c => <button key={c.id} type="button" className="tally-chip add-chip" onClick={() => { setEditing(c.id); setQ('') }}>+ <HuName text={itemName(lang, c)} sourceHu={c.name_hu} entityType="catalog_item" editable={false} /></button>)}
         </div>
       )}
 
@@ -195,7 +198,7 @@ export function StocktakeSession({ st, locName, storage }: { st: api.Stocktake; 
                   <button type="button" key={item.id} className={`inv-row${done ? ' counted' : ''}${a?.is_inactive ? ' inactive' : ''}`} onClick={() => setEditing(item.id)}>
                     <span className="inv-check">{done && <Check size={16} />}</span>
                     <span className="grow">
-                      <span className="inv-name">{itemName(lang, item)}</span>
+                      <span className="inv-name"><HuName text={itemName(lang, item)} sourceHu={item.name_hu} entityType="catalog_item" /></span>
                       <span className="muted small">{t('st.expected', { q: describeQty(l.expected_qty, item.stock_unit, packs, num) })}</span>
                       {a?.is_inactive && <span className="inactive-badge" style={{ marginLeft: 6 }}>{t('inv.inactiveBadge', { n: a.days_inactive ?? 0 })}</span>}
                     </span>
@@ -261,7 +264,7 @@ function CountLineSheet({ stId, item, line, packs, onClose, onSaved, run, busy }
 
   return (
     <Sheet open onClose={onClose}
-      title={<div><div>{itemName(lang, item)}</div><div className="muted small">{t('st.expected', { q: `${num(expected)} ${unit}` })}{line?.counted_by_name ? ` · ${t('st.countedBy', { who: line.counted_by_name })}` : ''}</div></div>}
+      title={<div><div><HuName text={itemName(lang, item)} sourceHu={item.name_hu} entityType="catalog_item" /></div><div className="muted small">{t('st.expected', { q: `${num(expected)} ${unit}` })}{line?.counted_by_name ? ` · ${t('st.countedBy', { who: line.counted_by_name })}` : ''}</div></div>}
       footer={<>
         {line?.counted_qty != null && <Button variant="ghost" onClick={() => save(null)}>{t('st.clear')}</Button>}
         <span className="grow" />
@@ -324,7 +327,7 @@ function StocktakeDetail({ st, locName, storage, onClose }: { st: api.Stocktake;
                 const d = (l.counted_qty ?? l.expected_qty) - l.expected_qty
                 return (
                   <tr key={l.catalog_item_id}>
-                    <td>{itemName(lang, item)} <span className="muted small">{item?.stock_unit}</span></td>
+                    <td><HuName text={itemName(lang, item)} sourceHu={item?.name_hu} entityType="catalog_item" /> <span className="muted small">{item?.stock_unit}</span></td>
                     <td className="num">{num(l.expected_qty)}</td>
                     <td className="num">{l.counted_qty == null ? '—' : num(l.counted_qty)}</td>
                     <td className={`num${d < 0 ? ' text-bad' : ''}`}>{d ? `${d > 0 ? '+' : ''}${num(round(d))}` : ''}{l.unit_price && d ? <div className="muted small">{signedHuf(d * l.unit_price)}</div> : null}</td>
