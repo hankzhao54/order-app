@@ -8,6 +8,7 @@ import { useLiveQueries } from '@/lib/query'
 import { QK, useAction } from '@/lib/useAction'
 import { fmtDateTime, huf, matches, num } from '@/lib/format'
 import { describeQty, parseQty, round, stocktakeSummary, unitsFor, type PackUnit } from '@/lib/purchasing'
+import { useStockActivity } from '@/lib/activity'
 import { downloadCSV } from '@/lib/csv'
 import { useFeedback } from '@/ui/feedback'
 import { Badge, Button, Card, Empty, Input, Segmented, Select, Skeleton, Stat } from '@/ui/primitives'
@@ -81,6 +82,8 @@ export function StocktakeSession({ st, locName, storage }: { st: api.Stocktake; 
   const [groupBy, setGroupBy] = useState<'storage' | 'category'>('storage')
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [adding, setAdding] = useState(false)
+  const [showInactive, setShowInactive] = useState(false)
+  const act = useStockActivity(st.location_id)
 
   const byId = useMemo(() => new Map((catalog.data ?? []).map(c => [c.id, c])), [catalog.data])
   const catName = useMemo(() => new Map((cats.data ?? []).map(c => [c.id, lang === 'hu' && c.name_hu ? c.name_hu : c.name_en])), [cats.data, lang])
@@ -88,10 +91,15 @@ export function StocktakeSession({ st, locName, storage }: { st: api.Stocktake; 
   const all = lines.data ?? []
   const sum = stocktakeSummary(all, id => byId.get(id)?.last_price ?? null)
 
+  // inactive uncounted lines are hidden by default; a line that already has a count is NEVER hidden
+  const inactOf = (id: string) => act.map.get(id)?.is_inactive ?? false
+  const inactiveN = all.filter(l => inactOf(l.catalog_item_id)).length
+  const inactiveNeg = all.filter(l => inactOf(l.catalog_item_id) && l.expected_qty < 0).length
   const rows = all.flatMap(l => {
     const item = byId.get(l.catalog_item_id)
     return item ? [{ l, item }] : []
-  }).filter(r => matches([r.item.name_en, r.item.name_hu], q) && (!onlyOpen || r.l.counted_qty == null || !!q))
+  }).filter(r => matches([r.item.name_en, r.item.name_hu], q) && (!onlyOpen || r.l.counted_qty == null || !!q)
+      && (showInactive || !!q || r.l.counted_qty != null || !inactOf(r.l.catalog_item_id)))
     .sort((a, b) => itemName(lang, a.item).localeCompare(itemName(lang, b.item)))
   const groups = useMemo(() => {
     const m = new Map<string, typeof rows>()
@@ -110,8 +118,12 @@ export function StocktakeSession({ st, locName, storage }: { st: api.Stocktake; 
   async function finish() {
     const keep = t('st.keepUncounted'), zero = t('st.zeroUncounted')
     let zeroOpen = false
-    if (sum.open > 0) {
-      const pick = await fb.prompt({ title: t('st.finishTitle', { n: sum.open }), body: t('st.finishOpenBody'), choices: [keep, zero], confirm: t('st.finish') })
+    // server-decided counts so the dialog is accurate (inactive uncounted lines are protected from 0)
+    const pv = await api.stocktakeUncountedPreview(st.id).catch(() => null)
+    const open = pv ? pv.uncounted : sum.open
+    if (open > 0) {
+      const protect = pv && pv.inactive_protected > 0 ? ' ' + t('st.zeroProtect', { z: pv.would_zero, p: pv.inactive_protected }) : ''
+      const pick = await fb.prompt({ title: t('st.finishTitle', { n: open }), body: t('st.finishOpenBody') + protect, choices: [keep, zero], confirm: t('st.finish') })
       if (pick == null) return
       zeroOpen = pick === zero
     } else if (!await fb.confirm({ title: t('st.finishAllTitle'), body: t('st.finishBody', { v: huf(sum.countedValue) }) })) return
@@ -148,6 +160,13 @@ export function StocktakeSession({ st, locName, storage }: { st: api.Stocktake; 
         </div>
         <Segmented size="sm" value={groupBy} onChange={setGroupBy} options={[{ value: 'storage', label: t('inv.byStorage') }, { value: 'category', label: t('inv.byCategory') }]} />
         <label className="check"><input type="checkbox" checked={onlyOpen} onChange={e => setOnlyOpen(e.target.checked)} /> {t('inv.onlyUncounted')}</label>
+        {inactiveN > 0 && (
+          <label className="check inactive-toggle">
+            <input type="checkbox" checked={showInactive} onChange={e => setShowInactive(e.target.checked)} />
+            {t('inv.showInactive', { n: inactiveN })}
+            {inactiveNeg > 0 && <span className="neg">· {t('inv.inactiveNeg', { n: inactiveNeg })}</span>}
+          </label>
+        )}
         <Button size="sm" variant={adding ? 'primary' : 'secondary'} onClick={() => setAdding(a => !a)}>{adding ? t('common.done') : t('inv.addItems')}</Button>
       </div>
       {addable.length > 0 && (
@@ -171,12 +190,14 @@ export function StocktakeSession({ st, locName, storage }: { st: api.Stocktake; 
                 const packs = packsBy.get(item.id) ?? []
                 const done = l.counted_qty != null
                 const diff = done ? round(l.counted_qty! - l.expected_qty) : 0
+                const a = act.map.get(l.catalog_item_id)
                 return (
-                  <button type="button" key={item.id} className={`inv-row${done ? ' counted' : ''}`} onClick={() => setEditing(item.id)}>
+                  <button type="button" key={item.id} className={`inv-row${done ? ' counted' : ''}${a?.is_inactive ? ' inactive' : ''}`} onClick={() => setEditing(item.id)}>
                     <span className="inv-check">{done && <Check size={16} />}</span>
                     <span className="grow">
                       <span className="inv-name">{itemName(lang, item)}</span>
                       <span className="muted small">{t('st.expected', { q: describeQty(l.expected_qty, item.stock_unit, packs, num) })}</span>
+                      {a?.is_inactive && <span className="inactive-badge" style={{ marginLeft: 6 }}>{t('inv.inactiveBadge', { n: a.days_inactive ?? 0 })}</span>}
                     </span>
                     <span className="inv-qty">{done ? describeQty(l.counted_qty!, item.stock_unit, packs, num) : '—'}</span>
                     {done && diff !== 0 && <Badge tone={diff < 0 ? 'bad' : 'warn'}>{diff > 0 ? '+' : ''}{num(diff)}</Badge>}

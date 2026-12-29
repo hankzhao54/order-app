@@ -208,6 +208,14 @@
 .inv-check { width: 22px; height: 22px; border-radius: 6px; border: 1.5px solid var(--border-strong); display: grid; place-items: center; color: var(--ok); flex: none; }
 .inv-row.counted .inv-check { border-color: var(--ok); background: var(--ok-soft); }
 .inv-name { display: block; font-weight: 600; }
+/* inactive inventory (018): dashed, weakened rows; shown only when the toggle is on or when searching */
+.inv-row.inactive, .inv-row.inactive.counted { opacity: 0.62; border-left: 3px dashed var(--border-strong); background: repeating-linear-gradient(135deg, transparent, transparent 7px, color-mix(in srgb, var(--surface-2) 60%, transparent) 7px, color-mix(in srgb, var(--surface-2) 60%, transparent) 9px); }
+.inv-row.inactive:hover { opacity: 0.8; }
+.inactive-badge { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 600; line-height: 1.4; padding: 1px 7px; border-radius: 999px; border: 1px dashed var(--border-strong); color: var(--text-3); background: transparent; white-space: nowrap; }
+.inactive-toggle { display: inline-flex; align-items: center; gap: 6px; }
+.inactive-toggle .neg { color: var(--warn); font-weight: 600; }
+.table .row-inactive > td { opacity: 0.6; }
+.table .cell-inactive { position: relative; opacity: 0.7; text-decoration: underline dotted var(--border-strong); text-underline-offset: 3px; }
 .inv-qty { font-weight: 750; font-size: 18px; font-variant-numeric: tabular-nums; }
 .inv-qty small { font-size: 12px; font-weight: 500; color: var(--text-3); }
 .inv-content { width: 70px; text-align: right; }

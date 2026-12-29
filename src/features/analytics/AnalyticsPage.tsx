@@ -3,8 +3,8 @@ import { useSearchParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { Info } from 'lucide-react'
 import { useI18n, type Lang } from '@/lib/i18n'
-import { huf, hufUnit, num, qtyUnit, fmtShortDate } from '@/lib/format'
-import { Card, Empty, PageHeader, Segmented, Select, Skeleton, Stat } from '@/ui/primitives'
+import { huf, hufUnit, num, qtyUnit, fmtShortDate, fmtDate } from '@/lib/format'
+import { Button, Card, Empty, PageHeader, Segmented, Select, Skeleton, Stat } from '@/ui/primitives'
 import * as an from '@/lib/analytics'
 import { useL, movementLabel } from './labels'
 import { issueText, severityText } from './dqText'
@@ -97,6 +97,8 @@ function Overview({ L, scope }: Props) {
   const k = o.kpis
   const single = multiStore && storeId !== 'group' ? o.stores.find(s => s.restaurant_id === storeId) : null
   const light = k.food_cost_light
+  const fcIncomplete = light === 'incomplete'
+  const dqStores = k.food_cost_dq?.stores ?? []
   const scopeNote = single
     ? L('storeNote').replace('{s}', single.store)
     : L('consolidatedNote').replace('{n}', String(scope.restaurants.length))
@@ -142,10 +144,25 @@ function Overview({ L, scope }: Props) {
         <Stat tone={(single ? single.storno : k.storno_rate) ? 'warn' : 'neutral'}
           value={single ? stornoPct(single) : k.storno_rate != null ? `${k.storno_rate}%` : '—'} label={L('stornoRate')} />
         <Stat value={huf(k.purchases)} label={L('purchases')} />
-        <Stat tone={light === 'red' ? 'bad' : light === 'amber' ? 'warn' : light === 'green' ? 'ok' : 'neutral'}
-          value={<span><span className={`an-light ${light}`} />{k.food_cost_pct != null ? `${k.food_cost_pct}%` : '—'}</span>} label={L('foodCost')} />
+        {/* Food cost %: when the goods-in data is incomplete we drop the traffic light and show the
+            number in a neutral colour (the ratio is still useful, just not yet trustworthy). */}
+        <Stat tone={fcIncomplete ? 'neutral' : light === 'red' ? 'bad' : light === 'amber' ? 'warn' : light === 'green' ? 'ok' : 'neutral'}
+          value={<span>{!fcIncomplete && <span className={`an-light ${light}`} />}{k.food_cost_pct != null ? `${k.food_cost_pct}%` : '—'}</span>}
+          label={L('foodCost')} />
       </div>
-      <p className="note note-info row gap-1"><Info size={16} /><span>{L('foodCostHint')}</span></p>
+      {fcIncomplete && (
+        <p className="note note-info gap-1" style={{ marginBottom: 8 }}>
+          <span className="dot" />
+          <span><b>{L('foodCostIncomplete')}</b>
+            {dqStores.length > 0 && <>：{dqStores.map(s =>
+              `${s.warehouse_name ?? s.warehouse_id} · ${L('lastPurchaseDoc')} ${s.last_doc ? fmtDate(s.last_doc) : '—'}`
+            ).join('；')}</>}
+          </span>
+        </p>
+      )}
+      <p className="note note-info gap-1"><Info size={16} />
+        <span>{L('foodCostHint')}<br /><span className="muted small">{L('foodCostExplain1')} {L('foodCostExplain2')}</span></span>
+      </p>
 
       {/* per-store margin table */}
       <Card className="table-wrap">
@@ -240,6 +257,7 @@ function Purchasing({ L, scope }: Props) {
       <Card>
         <b>{L('purchTrend')}</b>
         <div className="an-chart">{trend.length ? <AreaChart points={trend} fmt={huf} /> : <Empty title={L('empty')} />}</div>
+        <p className="note note-info gap-1" style={{ marginTop: 8 }}><Info size={16} /><span className="small">{L('purchTrendNote')}</span></p>
       </Card>
 
       <div className="an-grid cols2" style={{ marginTop: 14 }}>
@@ -279,8 +297,15 @@ function Inventory({ L, scope }: Props) {
   const { lang } = useI18n()
   const [all, setAll] = useState(false)
   const [sev, setSev] = useState<string>('')
+  const [showInactive, setShowInactive] = useState(false)
+  const [limit, setLimit] = useState(100)
   const [shown, setShown] = useState(PAGE)
   const inv = useQuery({ queryKey: ['an', 'inv', all], queryFn: () => an.getInventory({ all }) })
+  const inactive = useQuery({
+    queryKey: ['an', 'inv-inactive', all, limit],
+    enabled: showInactive,
+    queryFn: () => an.getInventoryInactive({ all, limit }),
+  })
   const dq = useQuery({ queryKey: ['an', 'dqItems', sev], queryFn: () => an.getDqItems({ severity: sev || null }) })
   const audit = useQuery({ queryKey: ['an', 'audit'], queryFn: () => an.getAudit({}) })
 
@@ -290,15 +315,62 @@ function Inventory({ L, scope }: Props) {
   const maxGrp = Math.max(1, ...i.by_group.map(g => g.value))
   const counts = dq.data?.counts ?? {}
   const rows = dq.data?.rows ?? []
+  const ia = i.inactive
+  // scope changed (core/all) => reset the detail paging
+  const toggleInactive = () => { setShowInactive(s => !s); setLimit(100) }
 
   return (
     <>
       <div className="toolbar wrap" style={{ marginBottom: 12 }}>
         <Stat value={huf(i.total_value)} label={`${L('stockValue')} · ${L('asOf')} ${fmtShortDate(i.snapshot_date)}`} />
         <span className="grow" />
-        {scope.is_admin && <Segmented size="sm" value={all ? 'all' : 'core'} onChange={v => setAll(v === 'all')}
+        {scope.is_admin && <Segmented size="sm" value={all ? 'all' : 'core'} onChange={v => { setAll(v === 'all'); setLimit(100) }}
           options={[{ value: 'core', label: L('core5') }, { value: 'all', label: L('all11') }]} />}
       </div>
+
+      {/* inactive accounting: the total above stays full (incl. inactive); this breaks it out */}
+      <p className="note note-info gap-1" style={{ marginBottom: 12 }}>
+        <span className="dot" />
+        <span>
+          <b>{L('ofWhichInactive')}: {huf(ia.inactive_value)}</b>
+          {' · '}{L('inactiveItems').replace('{n}', num(ia.inactive_lines))}
+          {ia.inactive_negative_lines > 0 && <> · <span className="text-warn">{L('negLines').replace('{n}', num(ia.inactive_negative_lines))}</span></>}
+          {'  '}
+          <button type="button" className="link-btn" onClick={toggleInactive} style={{ marginLeft: 8 }}>
+            {showInactive ? L('hideInactive') : L('showInactive').replace('{n}', num(ia.inactive_lines))}
+          </button>
+        </span>
+      </p>
+
+      {showInactive && (
+        <Card className="table-wrap" style={{ marginBottom: 14 }}>
+          {inactive.isPending ? <Skeleton rows={6} /> : !((inactive.data?.rows ?? []).length) ? <Empty title={L('inactiveNone')} /> : (
+            <>
+              <table className="table">
+                <thead><tr><th>{L('ingredient')}</th><th>{L('byWarehouse')}</th><th className="num">{L('colQty')}</th><th className="num">{L('colValue')}</th><th className="num">{L('colDays')}</th></tr></thead>
+                <tbody>
+                  {(inactive.data?.rows ?? []).map((r, idx) => (
+                    <tr key={r.warehouse_id + ':' + r.ingredient_name + idx} className={r.negative ? 'row-inactive' : undefined}>
+                      <td>{r.ingredient_name} {r.negative && <span className="sev-P1">●</span>} <span className="muted small">{r.group_name}</span></td>
+                      <td>{r.warehouse_name ?? r.warehouse_id}</td>
+                      <td className={`num${r.negative ? ' text-bad' : ''}`}>{num(r.qty)} <span className="muted small">{r.unit}</span></td>
+                      <td className="num"><b>{huf(r.value)}</b></td>
+                      <td className="num">{L('daysNoChange').replace('{n}', num(r.days_inactive))}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {(inactive.data?.total ?? 0) > (inactive.data?.rows ?? []).length &&
+                <div className="center" style={{ marginTop: 10 }}>
+                  <Button size="sm" variant="secondary" onClick={() => setLimit(n => n + 100)}>{L('loadMore')} ({(inactive.data?.rows ?? []).length}/{inactive.data?.total})</Button>
+                </div>}
+            </>
+          )}
+        </Card>
+      )}
+      <p className="note note-info small" style={{ marginBottom: 12 }}>
+        {L('coverageNote').replace('{t}', String(i.threshold_days)).replace('{d}', String(i.snapshot_days))}
+      </p>
 
       <div className="an-grid cols2">
         <Card>

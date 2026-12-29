@@ -31,6 +31,7 @@ export function StocktakeTab({ centralId }: { centralId: string | null }) {
   const lines = useQuery({ queryKey: [...QK_LINES, st?.id], enabled: !!st, queryFn: () => prod.stocktakeLines(st!.id) })
   const { run, isBusy } = useAction([QK_OPEN, QK_LINES])
   const [draft, setDraft] = useState<Record<string, string>>({})
+  const [showInactive, setShowInactive] = useState(false)
 
   async function begin() {
     if (!centralId) return
@@ -69,24 +70,37 @@ export function StocktakeTab({ centralId }: { centralId: string | null }) {
     </div>
   )
 
-  const rows = lines.data ?? []
-  const countedN = rows.filter(r => r.counted_qty != null).length
+  const allRows = lines.data ?? []
+  const countedN = allRows.filter(r => r.counted_qty != null).length
+  const inactiveN = allRows.filter(r => r.is_inactive).length
+  const inactiveNeg = allRows.filter(r => r.is_inactive && Number(r.expected_qty) < 0).length
+  // inactive + uncounted lines hidden by default; a counted line is never hidden
+  const rows = allRows.filter(r => showInactive || r.counted_qty != null || !r.is_inactive)
 
   return (
     <div className="count-tab">
       <div className="toggle-bar">
-        <span>{t('prod.stProgress', { done: countedN, total: rows.length })}</span>
+        <span>{t('prod.stProgress', { done: countedN, total: allRows.length })}</span>
         <div className="row gap-1">
           <Button size="sm" variant="ghost" icon={<X size={14} />} loading={isBusy('cancel')} onClick={abort}>{t('prod.stCancel')}</Button>
           <Button size="sm" variant="primary" icon={<Check size={14} />} loading={isBusy('close')} onClick={finish}>{t('prod.stClose')}</Button>
         </div>
       </div>
+      {inactiveN > 0 && (
+        <label className="check inactive-toggle" style={{ padding: '6px 2px' }}>
+          <input type="checkbox" checked={showInactive} onChange={e => setShowInactive(e.target.checked)} />
+          {t('inv.showInactive', { n: inactiveN })}
+          {inactiveNeg > 0 && <span className="neg">· {t('inv.inactiveNeg', { n: inactiveNeg })}</span>}
+        </label>
+      )}
       {lines.isPending ? <Skeleton rows={6} /> : rows.map(r => {
         const val = draft[r.catalog_item_id] ?? (r.counted_qty != null ? String(r.counted_qty) : '')
         return (
-          <div key={r.catalog_item_id} className={`inv-row${r.counted_qty != null ? ' counted' : ''}`}>
+          <div key={r.catalog_item_id} className={`inv-row${r.counted_qty != null ? ' counted' : ''}${r.is_inactive ? ' inactive' : ''}`}>
             <div>
-              <div className="prod-card-name">{r.name_en}</div>
+              <div className="prod-card-name">{r.name_en}
+                {r.is_inactive && <span className="inactive-badge" style={{ marginLeft: 6 }}>{t('inv.inactiveBadge', { n: r.days_inactive ?? 0 })}</span>}
+              </div>
               <div className="prod-card-meta">{t('prod.book')} {num(r.expected_qty)}{r.stock_unit ? ' ' + r.stock_unit : ''}</div>
             </div>
             <div className="qty-box">

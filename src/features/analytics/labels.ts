@@ -17,12 +17,18 @@ const en: Dict = {
   revenue: 'Revenue', vsPrev: 'vs prev', receipts: 'Receipts', avgCheck: 'Avg check', guests: 'Guests',
   stornoRate: 'Storno rate', purchases: 'Purchases (goods in)', foodCost: 'Food cost %',
   foodCostHint: 'Goods purchased ÷ net revenue (operator ratio, group level)',
+  foodCostExplain1: 'Numerator is goods purchased (stock-in), not actual consumption.',
+  foodCostExplain2: 'Central-kitchen goods-in includes supplies to Time Out, Czakó and Karaván, whose sales are not in the denominator.',
+  foodCostIncomplete: 'Data incomplete',
+  lastPurchaseDoc: 'last goods-in doc',
   store: 'Store', externalPos: 'external POS — reference only',
   // sales
   salesTrend: 'Revenue trend', byDay: 'Day', byWeek: 'Week', byMonth: 'Month',
   storeCompare: 'Store comparison', topItems: 'Best sellers', hourly: 'By hour of day', qty: 'Qty',
   // purchasing
-  purchTrend: 'Monthly goods-in (net)', suppliers: 'Top suppliers', priceAlerts: 'Price-rise alerts',
+  purchTrend: 'Monthly goods-in (net)',
+  purchTrendNote: 'By Budapest document date within the selected range; bucketed by month, so the first and last month may be partial.',
+  suppliers: 'Top suppliers', priceAlerts: 'Price-rise alerts',
   ingredient: 'Ingredient', lastPrice: 'Last price', prevPrice: 'Prev', chg: 'Δ last', vs90: 'Δ vs 90d avg',
   noAlerts: 'No price spikes over threshold',
   // inventory
@@ -46,6 +52,12 @@ const en: Dict = {
   // daily-audit rule titles (R1–R4)
   audR1: 'Revenue present per store', audR2: 'Purchase price spikes',
   audR3: 'Stock health', audR4: 'Menu without recipe/cost',
+  // inactive inventory (018)
+  ofWhichInactive: 'of which inactive', inactiveItems: '{n} items', negLines: '{n} negative',
+  showInactive: 'Show inactive items ({n})', hideInactive: 'Hide inactive items',
+  daysNoChange: '{n}d no change', loadMore: 'Load more', inactiveNone: 'No inactive items in this scope',
+  colQty: 'Qty', colValue: 'Book value', colDays: 'No change',
+  coverageNote: 'Inactive = no document flow and no snapshot qty change for ≥ {t} days. Daily-snapshot history is {d} days; POS consumption is not in the document flows, so a few items last sold 24–89 days ago may show as inactive. Total valuation above is unchanged (includes inactive).',
 }
 
 const hu: Dict = {
@@ -60,10 +72,16 @@ const hu: Dict = {
   revenue: 'Bevétel', vsPrev: 'előzőhöz', receipts: 'Nyugták', avgCheck: 'Átlagkosár', guests: 'Vendégek',
   stornoRate: 'Storno arány', purchases: 'Beszerzés', foodCost: 'Alapanyag-költség %',
   foodCostHint: 'Beszerzés ÷ nettó bevétel (üzleti mutató, csoportszint)',
+  foodCostExplain1: 'A számláló a beszerzés (bevételezés), nem a tényleges felhasználás.',
+  foodCostExplain2: 'A központi konyha beszerzése tartalmazza a Time Out, Czakó és Karaván ellátását is, de ezek bevétele nincs a nevezőben.',
+  foodCostIncomplete: 'Hiányos adat',
+  lastPurchaseDoc: 'utolsó bevételezés',
   store: 'Üzlet', externalPos: 'külső POS — csak tájékoztató',
   salesTrend: 'Bevétel trend', byDay: 'Nap', byWeek: 'Hét', byMonth: 'Hónap',
   storeCompare: 'Üzletek összehasonlítása', topItems: 'Legkelendőbb', hourly: 'Óránkénti bontás', qty: 'Db',
-  purchTrend: 'Havi beszerzés (nettó)', suppliers: 'Top beszállítók', priceAlerts: 'Áremelkedés riasztások',
+  purchTrend: 'Havi beszerzés (nettó)',
+  purchTrendNote: 'Budapesti bizonylatdátum szerint, a kiválasztott időszakon belül; havi bontásban, így az első és utolsó hónap részleges lehet.',
+  suppliers: 'Top beszállítók', priceAlerts: 'Áremelkedés riasztások',
   ingredient: 'Alapanyag', lastPrice: 'Utolsó ár', prevPrice: 'Előző', chg: 'Δ utolsó', vs90: 'Δ 90n átlag',
   noAlerts: 'Nincs küszöb feletti áremelkedés',
   stockValue: 'Készletérték', asOf: 'eszerint', byWarehouse: 'Raktáranként', byGroup: 'Csoportonként',
@@ -82,6 +100,11 @@ const hu: Dict = {
   mv_kivetelezes: 'Kivételezés', mv_selejtezes: 'Selejtezés',
   audR1: 'Van-e bevétel üzletenként', audR2: 'Beszerzési ár-kiugrás',
   audR3: 'Készlet állapota', audR4: 'Menü recept/költség nélkül',
+  ofWhichInactive: 'ebből inaktív', inactiveItems: '{n} tétel', negLines: '{n} negatív',
+  showInactive: 'Inaktív tételek ({n})', hideInactive: 'Inaktív tételek elrejtése',
+  daysNoChange: '{n} napja nincs mozgás', loadMore: 'Több', inactiveNone: 'Nincs inaktív tétel ebben a körben',
+  colQty: 'Menny.', colValue: 'Könyv szerinti érték', colDays: 'Nincs mozgás',
+  coverageNote: 'Inaktív = nincs bizonylatmozgás és nincs készletváltozás a pillanatképben ≥ {t} napja. A napi pillanatkép-előzmény {d} nap; a POS-fogyás nincs a bizonylatokban, ezért néhány, 24–89 napja utoljára eladott tétel inaktívnak látszhat. A fenti összérték változatlan (az inaktívat is tartalmazza).',
 }
 
 const zh: Dict = {
@@ -96,10 +119,16 @@ const zh: Dict = {
   revenue: '营业额', vsPrev: '较上期', receipts: '小票数', avgCheck: '客单价', guests: '客流',
   stornoRate: 'Storno 退单率', purchases: '采购进货额', foodCost: '食材成本率',
   foodCostHint: '进货额 ÷ 净营收（经营口径，集团层面）',
+  foodCostExplain1: '分子是进货额（入库金额），不是实际消耗。',
+  foodCostExplain2: '中厨进货含供给 Time Out、Czakó、Karaván 的货，但这三处的营业额不计入分母。',
+  foodCostIncomplete: '数据不完整',
+  lastPurchaseDoc: '最后一张进货单',
   store: '门店', externalPos: '外部 POS · 仅供参考',
   salesTrend: '营收趋势', byDay: '日', byWeek: '周', byMonth: '月',
   storeCompare: '门店对比', topItems: '畅销菜 Top', hourly: '时段分布', qty: '数量',
-  purchTrend: '月度进货额（净）', suppliers: '供应商占比 Top', priceAlerts: '涨价预警榜',
+  purchTrend: '月度进货额（净）',
+  purchTrendNote: '按布达佩斯单据日期、落在所选区间内统计；按月汇总，故首末月份可能不足整月。',
+  suppliers: '供应商占比 Top', priceAlerts: '涨价预警榜',
   ingredient: '原料', lastPrice: '最新价', prevPrice: '上次', chg: 'Δ 环比', vs90: 'Δ 对比90日均',
   noAlerts: '无超阈值涨价',
   stockValue: '库存估值', asOf: '截至', byWarehouse: '按仓库', byGroup: '按品类',
@@ -118,6 +147,11 @@ const zh: Dict = {
   mv_kivetelezes: '出库领用', mv_selejtezes: '报废',
   audR1: '各店是否有营收', audR2: '采购价格异常上涨',
   audR3: '库存健康度', audR4: '在售菜品缺配方/成本',
+  ofWhichInactive: '其中不活跃', inactiveItems: '{n} 项', negLines: '{n} 条负库存',
+  showInactive: '显示不活跃明细（{n}）', hideInactive: '收起不活跃明细',
+  daysNoChange: '{n} 天无变动', loadMore: '加载更多', inactiveNone: '该范围内没有不活跃条目',
+  colQty: '数量', colValue: '账面估值', colDays: '无变动',
+  coverageNote: '不活跃 = 距今 ≥ {t} 天既无单据流水、也无快照数量变化。每日快照历史为 {d} 天；POS 售卖消耗未进单据流水，因此少数 24–89 天前最后售出的条目可能被显示为不活跃。上方总估值口径不变（含不活跃）。',
 }
 
 const DICTS: Record<Lang, Dict> = { en, hu, zh }
