@@ -8,6 +8,7 @@ import { useCatalog, useCategories, useLocations } from '@/lib/refdata'
 import { useLiveQueries } from '@/lib/query'
 import { QK, useAction } from '@/lib/useAction'
 import { contentTotal, isLow, worstExpiry } from '@/lib/inventory'
+import { useStockActivity, useAllStockActivity, type ItemActivity } from '@/lib/activity'
 import { matches, num } from '@/lib/format'
 import { downloadCSV } from '@/lib/csv'
 import { todayISO } from '@/lib/dates'
@@ -15,6 +16,16 @@ import { Badge, Button, Card, Empty, Input, PageHeader, Segmented, Select, Skele
 import type { CatalogItem } from '@/lib/types'
 import { CountSheet, type StockItem } from './CountSheet'
 import { StocktakeSession, StocktakeStart } from './StocktakePanel'
+
+/** Largest "days with no change" across the locations that carry this item (for the matrix badge). */
+function maxDays(bySite: Record<string, number>, id: string, actMap: Map<string, ItemActivity>): number {
+  let d = 0
+  for (const loc of Object.keys(bySite)) {
+    const a = actMap.get(`${loc}:${id}`)
+    if (a?.days_inactive != null) d = Math.max(d, a.days_inactive)
+  }
+  return d
+}
 
 export default function InventoryPage() {
   const { t } = useI18n()
@@ -47,6 +58,7 @@ function Stocktake() {
 
   const key = [...QK.stock, locId]
   const stock = useQuery({ queryKey: key, enabled: !!locId, queryFn: () => api.listStock(locId) })
+  const act = useStockActivity(locId)
   const [editing, setEditing] = useState<string | null>(null)
   useLiveQueries(['stock_batches', 'location_stock'], [key], !!editing)
   const { run } = useAction([key])
@@ -54,6 +66,7 @@ function Stocktake() {
   const [q, setQ] = useState('')
   const [groupBy, setGroupBy] = useState<'storage' | 'category'>('storage')
   const [onlyOpen, setOnlyOpen] = useState(false)
+  const [showInactive, setShowInactive] = useState(false)
   const [counted, setCounted] = useState<Record<string, boolean>>({})
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [adding, setAdding] = useState(false)
@@ -66,7 +79,13 @@ function Stocktake() {
     return spec ? [{ spec, qty: r.qty, batches: r.batches, storage: r.storage_location || spec.storage_location }] : []
   }).sort((a, b) => itemName(lang, a.spec).localeCompare(itemName(lang, b.spec))), [stock.data, byId, lang])
 
-  const filtered = items.filter(i => matches([i.spec.name_en, i.spec.name_hu, i.storage], q) && (!onlyOpen || !counted[i.spec.id]))
+  const inact = (id: string) => act.map.get(id)?.is_inactive ?? false
+  const inactiveItems = items.filter(i => inact(i.spec.id))
+  const inactiveN = inactiveItems.length
+  const inactiveNeg = inactiveItems.filter(i => i.qty < 0).length
+  // inactive rows are hidden unless the toggle is on OR the user is searching (so they stay findable)
+  const filtered = items.filter(i => matches([i.spec.name_en, i.spec.name_hu, i.storage], q)
+    && (!onlyOpen || !counted[i.spec.id]) && (showInactive || !!q || !inact(i.spec.id)))
   const groups = useMemo(() => {
     const m = new Map<string, StockItem[]>()
     for (const i of filtered) {
@@ -112,6 +131,13 @@ function Stocktake() {
         </div>
         <Segmented size="sm" value={groupBy} onChange={setGroupBy} options={[{ value: 'storage', label: t('inv.byStorage') }, { value: 'category', label: t('inv.byCategory') }]} />
         <label className="check"><input type="checkbox" checked={onlyOpen} onChange={e => setOnlyOpen(e.target.checked)} /> {t('inv.onlyUncounted')}</label>
+        {inactiveN > 0 && (
+          <label className="check inactive-toggle">
+            <input type="checkbox" checked={showInactive} onChange={e => setShowInactive(e.target.checked)} />
+            {t('inv.showInactive', { n: inactiveN })}
+            {inactiveNeg > 0 && <span className="neg">· {t('inv.inactiveNeg', { n: inactiveNeg })}</span>}
+          </label>
+        )}
         <Badge tone={countedN === items.length && items.length ? 'ok' : 'neutral'}>{t('inv.counted', { n: countedN, total: items.length })}</Badge>
         <Button size="sm" variant={adding ? 'primary' : 'secondary'} icon={<Plus size={16} />} onClick={() => setAdding(a => !a)}>{adding ? t('common.done') : t('inv.addItems')}</Button>
       </div>
@@ -143,8 +169,9 @@ function Stocktake() {
                 const exp = worstExpiry(i.batches)
                 const low = isLow(i.qty, i.spec.reorder_level)
                 const unit = i.spec.stock_unit || ''
+                const a = act.map.get(i.spec.id)
                 return (
-                  <button type="button" key={i.spec.id} className={`inv-row${counted[i.spec.id] ? ' counted' : ''}`} onClick={() => setEditing(i.spec.id)}>
+                  <button type="button" key={i.spec.id} className={`inv-row${counted[i.spec.id] ? ' counted' : ''}${a?.is_inactive ? ' inactive' : ''}`} onClick={() => setEditing(i.spec.id)}>
                     <span className="inv-check">{counted[i.spec.id] && <Check size={16} />}</span>
                     <span className="grow">
                       <span className="inv-name">{itemName(lang, i.spec)}</span>
@@ -152,6 +179,8 @@ function Stocktake() {
                         {low && <Badge tone="warn">{t('inv.low')}</Badge>}
                         {exp.level === 'expired' && <Badge tone="bad"><AlertTriangle size={12} /> {t('inv.expired')}</Badge>}
                         {(exp.level === 'soon' || exp.level === 'today') && <Badge tone="warn">{exp.level === 'today' ? t('inv.expToday') : t('inv.expDays', { n: exp.days ?? 0 })}</Badge>}
+                        {a?.is_inactive && <span className="inactive-badge">{t('inv.inactiveBadge', { n: a.days_inactive ?? 0 })}</span>}
+                        {a && !a.determinable && <span className="muted small">{t('inv.noRecord')}</span>}
                       </span>
                     </span>
                     <span className="inv-qty">{num(i.qty)}<small> {unit}</small></span>
@@ -184,12 +213,15 @@ function Overview() {
   const locations = useLocations()
   const catalog = useCatalog()
   const all = useQuery({ queryKey: [...QK.stock, 'all'], queryFn: api.listAllStock })
+  const act = useAllStockActivity()
   const [q, setQ] = useState('')
   const [onlyLow, setOnlyLow] = useState(false)
+  const [showInactive, setShowInactive] = useState(false)
 
   const sites = locations.data ?? []
   const byId = useMemo(() => new Map((catalog.data ?? []).map(c => [c.id, c])), [catalog.data])
-  const rows = useMemo(() => {
+  const cellInactive = (loc: string, id: string) => act.map.get(`${loc}:${id}`)?.is_inactive ?? false
+  const allRows = useMemo(() => {
     const m = new Map<string, Record<string, number>>()
     for (const r of all.data ?? []) {
       if (!m.has(r.catalog_item_id)) m.set(r.catalog_item_id, {})
@@ -199,11 +231,18 @@ function Overview() {
       const spec = byId.get(id)
       if (!spec) return []
       const total = Object.values(bySite).reduce((a, b) => a + b, 0)
-      return [{ spec, bySite, total }]
+      // a row is inactive only when every location that carries it is inactive
+      const locs = Object.keys(bySite)
+      const rowInactive = locs.length > 0 && locs.every(loc => act.map.get(`${loc}:${id}`)?.is_inactive)
+      const rowNeg = rowInactive && Object.values(bySite).some(v => v < 0)
+      return [{ spec, bySite, total, rowInactive, rowNeg }]
     }).filter(r => matches([r.spec.name_en, r.spec.name_hu], q))
       .filter(r => !onlyLow || Object.values(r.bySite).some(v => isLow(v, r.spec.reorder_level)))
       .sort((a, b) => itemName(lang, a.spec).localeCompare(itemName(lang, b.spec)))
-  }, [all.data, byId, q, onlyLow, lang])
+  }, [all.data, byId, q, onlyLow, lang, act.map])
+  const inactiveN = allRows.filter(r => r.rowInactive).length
+  const inactiveNeg = allRows.filter(r => r.rowNeg).length
+  const rows = allRows.filter(r => showInactive || !!q || !r.rowInactive)
 
   function exportCsv() {
     const name = new Map(sites.map(s => [s.id, s.name_en]))
@@ -222,6 +261,13 @@ function Overview() {
       <div className="toolbar wrap">
         <div className="search grow"><Search size={18} aria-hidden /><Input type="search" placeholder={t('inv.search')} value={q} onChange={e => setQ(e.target.value)} /></div>
         <label className="check"><input type="checkbox" checked={onlyLow} onChange={e => setOnlyLow(e.target.checked)} /> {t('inv.onlyLow')}</label>
+        {inactiveN > 0 && (
+          <label className="check inactive-toggle">
+            <input type="checkbox" checked={showInactive} onChange={e => setShowInactive(e.target.checked)} />
+            {t('inv.showInactive', { n: inactiveN })}
+            {inactiveNeg > 0 && <span className="neg">· {t('inv.inactiveNeg', { n: inactiveNeg })}</span>}
+          </label>
+        )}
         <Button size="sm" variant="ghost" icon={<Download size={16} />} onClick={exportCsv}>{t('common.exportCsv')}</Button>
       </div>
       {all.isPending ? <Skeleton rows={10} /> : !rows.length ? <Empty title={t('inv.noStock')} /> : (
@@ -236,13 +282,15 @@ function Overview() {
             </thead>
             <tbody>
               {rows.map(r => (
-                <tr key={r.spec.id}>
-                  <td>{itemName(lang, r.spec)} <span className="muted small">{r.spec.stock_unit}</span></td>
+                <tr key={r.spec.id} className={r.rowInactive ? 'row-inactive' : undefined}>
+                  <td>{itemName(lang, r.spec)} <span className="muted small">{r.spec.stock_unit}</span>
+                    {r.rowInactive && <span className="inactive-badge" style={{ marginLeft: 6 }}>{t('inv.inactiveBadge', { n: maxDays(r.bySite, r.spec.id, act.map) })}</span>}
+                  </td>
                   {sites.map(s => {
                     const v = r.bySite[s.id]
                     if (v == null) return <td key={s.id} className="num muted">·</td>
                     const low = isLow(v, r.spec.reorder_level)
-                    return <td key={s.id} className={`num${low ? ' cell-low' : ''}${v === 0 ? ' muted' : ''}`}>{num(v)}</td>
+                    return <td key={s.id} className={`num${low ? ' cell-low' : ''}${v === 0 ? ' muted' : ''}${cellInactive(s.id, r.spec.id) ? ' cell-inactive' : ''}`}>{num(v)}</td>
                   })}
                   <td className="num"><b>{num(r.total)}</b> {contentTotal(r.total, r.spec) && <span className="muted small">· {contentTotal(r.total, r.spec)}</span>}</td>
                 </tr>

@@ -24,9 +24,13 @@ export function StockTab({ centralId, locationName }: { centralId: string | null
   useLiveQueries(['location_stock', 'stock_batches'], [QK_STOCK])
   const { run, isBusy } = useAction([QK_STOCK])
   const [recv, setRecv] = useState<{ supplier: string; lines: RLine[] } | null>(null)
+  const [showInactive, setShowInactive] = useState(false)
   const seq = useMemo(() => ({ n: 0 }), [])
 
-  const items = stock.data ?? []
+  const allItems = stock.data ?? []
+  const inactiveN = allItems.filter(r => r.is_inactive).length
+  const inactiveNeg = allItems.filter(r => r.is_inactive && Number(r.qty) < 0).length
+  const items = showInactive ? allItems : allItems.filter(r => !r.is_inactive)
   const unitOf = useMemo(() => Object.fromEntries((kcat.data ?? []).map(c => [c.id, c.stock_unit || c.order_unit || ''])), [kcat.data])
 
   async function submitReceipt() {
@@ -53,15 +57,24 @@ export function StockTab({ centralId, locationName }: { centralId: string | null
         <Button size="sm" variant="secondary" icon={<PackagePlus size={15} />}
           onClick={() => setRecv({ supplier: '', lines: [{ key: ++seq.n, item: '', qty: '' }] })}>{t('prod.receive')}</Button>
       </div>
+      {inactiveN > 0 && (
+        <label className="check inactive-toggle" style={{ padding: '6px 2px' }}>
+          <input type="checkbox" checked={showInactive} onChange={e => setShowInactive(e.target.checked)} />
+          {t('inv.showInactive', { n: inactiveN })}
+          {inactiveNeg > 0 && <span className="neg">· {t('inv.inactiveNeg', { n: inactiveNeg })}</span>}
+        </label>
+      )}
 
       {stock.isPending ? <Skeleton rows={6} /> : items.length === 0 ? (
         <Empty title={t('prod.stockEmpty')} />
       ) : items.map(r => (
-        <div key={r.catalog_item_id} className="inv-row">
+        <div key={r.catalog_item_id} className={`inv-row${r.is_inactive ? ' inactive' : ''}`}>
           <div>
-            <div className="prod-card-name">{r.name_en}</div>
+            <div className="prod-card-name">{r.name_en}
+              {r.is_inactive && <span className="inactive-badge" style={{ marginLeft: 6 }}>{t('inv.inactiveBadge', { n: r.days_inactive ?? 0 })}</span>}
+            </div>
             <div className="prod-card-meta">
-              {t('prod.lastChange')}: {fmtDateTime(r.updated_at)}
+              {t('prod.lastChange')}: {r.last_change ? fmtDateTime(r.last_change) : t('inv.noRecord')}
               {r.earliest_expiry && <> · {t('prod.lbl.expiry')} {fmtShortDate(r.earliest_expiry)}</>}
             </div>
           </div>
