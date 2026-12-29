@@ -4,7 +4,9 @@ import { BookOpen, ClipboardList, History, Plus, Search, Settings2, Star } from 
 import { useAuth } from '@/lib/auth'
 import { useI18n } from '@/lib/i18n'
 import { recipeMatches, recipeName, type Recipe } from '@/lib/recipes'
+import { matchesWithZh, useTranslations } from '@/lib/translations'
 import { Button, Empty, Input, PageHeader, Segmented, Skeleton } from '@/ui/primitives'
+import { HuName } from '@/ui/HuName'
 import { RecipeCard } from './RecipeCard'
 import { usePrepList, useRecent, useRecipeCategories, useRecipeFavorites, useRecipes } from './hooks'
 
@@ -12,6 +14,7 @@ type Sort = 'newest' | 'name' | 'recent'
 
 export default function RecipesPage() {
   const { t, lang } = useI18n()
+  const trans = useTranslations()
   const { can, userId } = useAuth()
   const nav = useNavigate()
   const [params, setParams] = useSearchParams()
@@ -33,7 +36,10 @@ export default function RecipesPage() {
   const all = useMemo(() => (recipes.data ?? []).filter(r => r.status !== 'draft' || editor || r.author_id === userId), [recipes.data, editor, userId])
 
   const list = useMemo(() => {
-    const out = all.filter(r => recipeMatches(r, q) && (cat == null || r.category === cat) && (!onlyFavs || favs.has(r.id)))
+    const out = all.filter(r =>
+      (recipeMatches(r, q) || matchesWithZh([r.hu_name, ...(r.ingredients || []).map(i => i.name)], q, trans.index, 'catalog_item'))
+      && (cat == null || r.category === cat)
+      && (!onlyFavs || favs.has(r.id)))
     const byName = (a: Recipe, b: Recipe) => recipeName(a, lang).localeCompare(recipeName(b, lang))
     out.sort((a, b) => {
       if (sort === 'name') return byName(a, b)
@@ -46,7 +52,7 @@ export default function RecipesPage() {
     })
     // favourites float to the top
     return out.sort((a, b) => Number(favs.has(b.id)) - Number(favs.has(a.id)))
-  }, [all, q, cat, onlyFavs, favs, sort, lang, recent.ids])
+  }, [all, q, cat, onlyFavs, favs, sort, lang, recent.ids, trans.index])
 
   const recentRecipes = recent.ids.map(id => all.find(r => r.id === id)).filter(Boolean).slice(0, 6) as Recipe[]
   const countFor = (id: number) => all.filter(r => r.category === id).length
@@ -77,7 +83,7 @@ export default function RecipesPage() {
         <div className="recent-row">
           <History size={14} className="muted" />
           {recentRecipes.map(r => (
-            <button key={r.id} type="button" className="tally-chip add-chip" onClick={() => nav(`/recipes/${r.id}`)}>{recipeName(r, lang)}</button>
+            <button key={r.id} type="button" className="tally-chip add-chip" onClick={() => nav(`/recipes/${r.id}`)}><HuName text={recipeName(r, lang)} sourceHu={r.hu_name} entityType="catalog_item" editable={false} /></button>
           ))}
         </div>
       )}

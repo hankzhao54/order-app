@@ -8,9 +8,11 @@ import { useI18n, itemName } from '@/lib/i18n'
 import type { MessageKey } from '@/lib/i18n/en'
 import { useCatalog, useLocations } from '@/lib/refdata'
 import { rangeStartISO, todayISO } from '@/lib/dates'
-import { fmtDateTime, formatSupplierName, huf, matches, num } from '@/lib/format'
+import { fmtDateTime, formatSupplierName, huf, num } from '@/lib/format'
+import { matchesWithZh, useTranslations } from '@/lib/translations'
 import { downloadCSV } from '@/lib/csv'
 import { Card, Empty, Input, PageHeader, Segmented, Select, Skeleton, Stat } from '@/ui/primitives'
+import { HuName } from '@/ui/HuName'
 import { fillRate, orderVolume, type FillStats } from '@/lib/reports'
 
 type Range = 'week' | 'month' | 'all'
@@ -58,14 +60,15 @@ function Spend({ range }: { range: Range }) {
         supplier: price?.supplierId ? formatSupplierName(supName.get(price.supplierId), lang) : formatSupplierName(null, lang),
         store: (b.target_location_id && locName.get(b.target_location_id)) || '—',
         label: b.catalog_item_id && cat.get(b.catalog_item_id) ? itemName(lang, cat.get(b.catalog_item_id)) : b.item_name,
+        sourceHu: b.catalog_item_id ? cat.get(b.catalog_item_id)?.name_hu ?? null : null,
       }
     })
     const total = rows.reduce((a, r) => a + r.cost, 0)
-    const groups = new Map<string, { label: string; cost: number; qty: number; missing: number }>()
+    const groups = new Map<string, { label: string; sourceHu: string | null; cost: number; qty: number; missing: number }>()
     for (const r of rows) {
       const k = view === 'item' ? (r.catalog_item_id || r.item_name) : view === 'supplier' ? r.supplier : r.store
       const label = view === 'item' ? r.label : k
-      const g = groups.get(k) || { label, cost: 0, qty: 0, missing: 0 }
+      const g = groups.get(k) || { label, sourceHu: view === 'item' ? r.sourceHu : null, cost: 0, qty: 0, missing: 0 }
       g.cost += r.cost; g.qty += Number(r.quantity); if (!r.hasPrice) g.missing++
       groups.set(k, g)
     }
@@ -101,7 +104,7 @@ function Spend({ range }: { range: Range }) {
             <tbody>
               {data.groups.map(g => (
                 <tr key={g.label}>
-                  <td>{g.label}{g.missing > 0 && <span className="muted small"> · {t('rep.someNoPrice')}</span>}</td>
+                  <td>{view === 'item' ? <HuName text={g.label} sourceHu={g.sourceHu} entityType="catalog_item" /> : g.label}{g.missing > 0 && <span className="muted small"> · {t('rep.someNoPrice')}</span>}</td>
                   <td className="num">{num(g.qty)}</td>
                   <td className="num"><b>{huf(g.cost)}</b></td>
                   <td><div className="bar"><div style={{ width: `${(g.cost / max) * 100}%` }} /></div></td>
@@ -173,7 +176,7 @@ function Orders({ range }: { range: Range }) {
             <thead><tr><th>{t('common.item')}</th><th className="num">{t('common.qty')}</th><th className="num">{t('rep.storesCol')}</th><th className="num">{t('rep.shortOrMissing')}</th><th className="num">{t('rep.fillRate')}</th><th className="w-bar" /></tr></thead>
             <tbody>{items.map(i => (
               <tr key={i.key}>
-                <td>{label(i.key, i.name)}</td>
+                <td><HuName text={label(i.key, i.name)} sourceHu={cat.get(i.key)?.name_hu} entityType="catalog_item" /></td>
                 <td className="num">{num(i.qty)} <span className="muted small">{i.unit}</span></td>
                 <td className="num">{i.stores}</td>
                 <td className={`num ${i.short + i.missing ? 'text-warn' : 'muted'}`}>{i.short + i.missing}</td>
@@ -193,6 +196,7 @@ const REASONS = ['produced', 'dispatched', 'received', 'return_out', 'return_in'
 
 function StockLog({ range }: { range: Range }) {
   const { t, lang } = useI18n()
+  const trans = useTranslations()
   const since = rangeStartISO(range)
   const moves = useQuery({ queryKey: ['rep', 'moves', since], queryFn: () => api.listStockMoves(since) })
   const prices = useQuery({ queryKey: ['rep', 'prices'], queryFn: api.latestUnitPrices })
@@ -205,7 +209,7 @@ function StockLog({ range }: { range: Range }) {
   const cat = useMemo(() => new Map((catalog.data ?? []).map(c => [c.id, c])), [catalog.data])
   const locName = useMemo(() => new Map((locations.data ?? []).map(l => [l.id, l.name_en])), [locations.data])
   const all = moves.data ?? []
-  const filtered = all.filter(m => (!reason || m.reason === reason) && (!loc || m.location_id === loc) && matches([cat.get(m.catalog_item_id)?.name_en, cat.get(m.catalog_item_id)?.name_hu], q))
+  const filtered = all.filter(m => (!reason || m.reason === reason) && (!loc || m.location_id === loc) && matchesWithZh([cat.get(m.catalog_item_id)?.name_en, cat.get(m.catalog_item_id)?.name_hu], q, trans.index, 'catalog_item'))
   const scrap = all.filter(m => m.reason === 'scrap')
   const scrapLoss = scrap.reduce((a, m) => a + Math.abs(m.delta) * (prices.data?.[m.catalog_item_id]?.unit ?? 0), 0)
   const reasonLabel = (r: string) => (REASONS as readonly string[]).includes(r) ? t(`move.${r.replace(' ', '_')}` as MessageKey) : r
@@ -241,7 +245,7 @@ function StockLog({ range }: { range: Range }) {
               {filtered.map(m => (
                 <tr key={m.id}>
                   <td className="nowrap muted small">{fmtDateTime(m.created_at)}</td>
-                  <td>{itemName(lang, cat.get(m.catalog_item_id)) || '—'}</td>
+                  <td>{cat.get(m.catalog_item_id) ? <HuName text={itemName(lang, cat.get(m.catalog_item_id))} sourceHu={cat.get(m.catalog_item_id)?.name_hu} entityType="catalog_item" /> : '—'}</td>
                   <td className="muted small">{(m.location_id && locName.get(m.location_id)) || '—'}</td>
                   <td>{reasonLabel(m.reason)}</td>
                   <td className={`num ${m.delta >= 0 ? 'text-ok' : 'text-bad'}`}><b>{m.delta >= 0 ? '+' : ''}{num(m.delta)}</b></td>

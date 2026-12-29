@@ -9,6 +9,7 @@ import { useAction } from '@/lib/useAction'
 import { qtyUnit, fmtDateTime, fmtShortDate } from '@/lib/format'
 import { useFeedback } from '@/ui/feedback'
 import { Button, Empty, Field, Input, Skeleton } from '@/ui/primitives'
+import { HuName } from '@/ui/HuName'
 import { SearchSelect } from '@/ui/SearchSelect'
 import { Sheet } from '@/ui/Sheet'
 
@@ -70,7 +71,7 @@ export function StockTab({ centralId, locationName }: { centralId: string | null
       ) : items.map(r => (
         <div key={r.catalog_item_id} className={`inv-row${r.is_inactive ? ' inactive' : ''}`}>
           <div>
-            <div className="prod-card-name">{r.name_en}
+            <div className="prod-card-name"><HuName text={r.name_en} entityType="catalog_item" />
               {r.is_inactive && <span className="inactive-badge" style={{ marginLeft: 6 }}>{t('inv.inactiveBadge', { n: r.days_inactive ?? 0 })}</span>}
             </div>
             <div className="prod-card-meta">

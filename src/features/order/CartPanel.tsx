@@ -7,6 +7,7 @@ import { minutesToCutoff, productionWeek } from '@/lib/dates'
 import { fmtDate } from '@/lib/format'
 import { useFeedback } from '@/ui/feedback'
 import { Button, Field, Input, Segmented, Stepper } from '@/ui/primitives'
+import { HuName } from '@/ui/HuName'
 import type { CatalogItem, OrderType } from '@/lib/types'
 import type { Cart } from './useCart'
 
@@ -110,7 +111,7 @@ export function CartPanel({ cart, byId, locationId, topUp, onCancelTopUp, onSubm
         {!lines.length && !c.adhoc.length && <p className="muted center pad">{t('order.cartEmptyHint')}</p>}
         {lines.map(({ item, qty }) => (
           <div className="cart-line" key={item.id}>
-            <span className="cart-name">{itemName(lang, item)}</span>
+            <span className="cart-name"><HuName text={itemName(lang, item)} sourceHu={item.name_hu} entityType="catalog_item" /></span>
             <Stepper value={qty} onChange={v => cart.setQty(item.id, v)} unit={item.order_unit} size="sm" label={itemName(lang, item)} />
           </div>
         ))}

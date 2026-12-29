@@ -6,6 +6,7 @@ import { useI18n } from '@/lib/i18n'
 import { aggregatePrep, prettyNumber, recipeName, type Recipe } from '@/lib/recipes'
 import { useFeedback } from '@/ui/feedback'
 import { Button, Card, Empty, PageHeader, Skeleton } from '@/ui/primitives'
+import { HuName } from '@/ui/HuName'
 import { RK, usePrepList } from './hooks'
 
 export default function PrepListPage() {
@@ -37,7 +38,7 @@ export default function PrepListPage() {
             const r = byId.get(p.id)
             return (
               <div key={p.id} className="task-row">
-                <button type="button" className="link-btn grow left" onClick={() => nav(`/recipes/${p.id}`)}>{r ? recipeName(r, lang) : '…'}</button>
+                <button type="button" className="link-btn grow left" onClick={() => nav(`/recipes/${p.id}`)}>{r ? <HuName text={recipeName(r, lang)} sourceHu={r.hu_name} entityType="catalog_item" /> : '…'}</button>
                 <div className="scale">
                   <button type="button" aria-label="−" onClick={() => prep.setMult(p.id, +(p.mult - 0.5).toFixed(2))}><Minus size={14} /></button>
                   <b>{prettyNumber(p.mult)}×</b>
@@ -52,7 +53,7 @@ export default function PrepListPage() {
         {loading ? <Skeleton rows={6} /> : (
           <Card className="table-wrap">
             <table className="table">
-              <tbody>{total.map((a, i) => <tr key={i}><td>{a.name}</td><td className="num"><b>{a.qty}</b></td></tr>)}</tbody>
+              <tbody>{total.map((a, i) => <tr key={i}><td><HuName text={a.name} entityType="ingredient" /></td><td className="num"><b>{a.qty}</b></td></tr>)}</tbody>
             </table>
           </Card>
         )}

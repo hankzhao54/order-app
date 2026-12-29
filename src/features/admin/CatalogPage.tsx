@@ -5,10 +5,12 @@ import * as api from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { useI18n, itemName } from '@/lib/i18n'
 import { QK, useAction } from '@/lib/useAction'
-import { fmtDate, formatSupplierName, hufUnit, matches, num } from '@/lib/format'
+import { fmtDate, formatSupplierName, hufUnit, num } from '@/lib/format'
+import { matchesWithZh, useTranslations } from '@/lib/translations'
 import { todayISO } from '@/lib/dates'
 import { useFeedback } from '@/ui/feedback'
 import { Badge, Button, Card, Empty, Field, Input, PageHeader, Segmented, Select, Skeleton } from '@/ui/primitives'
+import { HuName } from '@/ui/HuName'
 import { Sheet } from '@/ui/Sheet'
 import { BlurInput } from '@/ui/BlurInput'
 import { useRecipes } from '@/features/recipes/hooks'
@@ -40,6 +42,7 @@ export default function CatalogPage() {
 
 function Items({ items, cats }: { items: CatalogItem[]; cats: Category[] }) {
   const { t, lang } = useI18n()
+  const trans = useTranslations()
   const [q, setQ] = useState('')
   const [fCat, setFCat] = useState('')
   const [fActive, setFActive] = useState<'active' | 'inactive' | 'all'>('active')
@@ -47,7 +50,7 @@ function Items({ items, cats }: { items: CatalogItem[]; cats: Category[] }) {
   const [editing, setEditing] = useState<CatalogItem | 'new' | null>(null)
   const catName = useMemo(() => new Map(cats.map(c => [c.id, c.name_en])), [cats])
   const list = items
-    .filter(i => matches([i.name_en, i.name_hu], q))
+    .filter(i => matchesWithZh([i.name_en, i.name_hu], q, trans.index, 'catalog_item'))
     .filter(i => !fCat || i.category_id === fCat)
     .filter(i => fActive === 'all' || (fActive === 'active' ? i.is_active : !i.is_active))
     .filter(i => (i.kind || 'product') === fKind)
@@ -69,9 +72,24 @@ function Items({ items, cats }: { items: CatalogItem[]; cats: Category[] }) {
           <table className="table clickable">
             <thead><tr><th>{t('common.item')}</th><th>{t('cat.category')}</th><th>{t('cat.makeBuy')}</th><th>{t('cat.orderUnit')}</th><th>{t('cat.specs')}</th><th /></tr></thead>
             <tbody>
-              {list.map(i => (
+              {list.map(i => {
+                const sameName = !i.name_hu || i.name_hu.trim() === i.name_en.trim()
+                return (
                 <tr key={i.id} onClick={() => setEditing(i)} className={i.is_active ? '' : 'row-muted'}>
-                  <td><b>{itemName(lang, i)}</b>{i.name_hu && lang !== 'hu' && <div className="muted small">{i.name_hu}</div>}</td>
+                  <td>
+                    {lang === 'zh' && sameName ? (
+                      <b><HuName text={itemName(lang, i)} sourceHu={i.name_hu} entityType="catalog_item" /></b>
+                    ) : (
+                      <>
+                        <b>{itemName(lang, i)}</b>
+                        {i.name_hu && lang !== 'hu' && (
+                          <div className="muted small">
+                            <HuName text={i.name_hu} entityType="catalog_item" />
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </td>
                   <td>{(i.category_id && catName.get(i.category_id)) || <span className="muted">—</span>}</td>
                   <td>{i.default_fulfillment === 'make' ? <Badge tone="ok"><ChefHat size={12} /> {t('cat.make')}</Badge> : i.default_fulfillment === 'purchase' ? <Badge tone="buy"><ShoppingCart size={12} /> {t('cat.buy')}</Badge> : <Badge tone="warn">?</Badge>}</td>
                   <td>{i.order_unit || <span className="muted">—</span>}</td>
@@ -80,7 +98,8 @@ function Items({ items, cats }: { items: CatalogItem[]; cats: Category[] }) {
                   </td>
                   <td>{!i.is_active && <Badge>{t('cat.inactive')}</Badge>}</td>
                 </tr>
-              ))}
+                )
+              })}
             </tbody>
           </table>
         </Card>

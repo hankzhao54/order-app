@@ -10,7 +10,9 @@ import { QK } from '@/lib/useAction'
 import { useFeedback } from '@/ui/feedback'
 import { Button, Empty, Input, PageHeader, Segmented, Select, Skeleton, Stepper } from '@/ui/primitives'
 import { Sheet } from '@/ui/Sheet'
-import { matches, num } from '@/lib/format'
+import { num } from '@/lib/format'
+import { matchesWithZh, useTranslations } from '@/lib/translations'
+import { HuName } from '@/ui/HuName'
 import type { CatalogItem } from '@/lib/types'
 import { useCart } from './useCart'
 import { CartPanel, type TopUp } from './CartPanel'
@@ -18,6 +20,7 @@ import { MyOrders } from './MyOrders'
 
 export default function OrderPage() {
   const { t, lang } = useI18n()
+  const trans = useTranslations()
   const { locationId, can, userId, profile } = useAuth()
   const fb = useFeedback()
   const qc = useQueryClient()
@@ -54,7 +57,7 @@ export default function OrderPage() {
     for (const list of m.values()) list.sort((a, b) => itemName(lang, a).localeCompare(itemName(lang, b)))
     return m
   }, [items, lang])
-  const hits = q.trim() ? items.filter(i => matches([i.name_en, i.name_hu], q)) : null
+  const hits = q.trim() ? items.filter(i => matchesWithZh([i.name_en, i.name_hu], q, trans.index, 'catalog_item')) : null
   const favItems = (favs.data ?? []).map(id => byId.get(id)).filter(Boolean) as CatalogItem[]
 
   async function toggleFav(id: string) {
@@ -216,14 +219,22 @@ interface ItemRowProps {
 function ItemRow({ it, lang, t, qty, fav, onFav, onQty, onAdd }: ItemRowProps) {
   const unit = it.order_unit || it.stock_unit || ''
   const alt = lang === 'hu' ? (it.name_hu ? it.name_en : '') : it.name_hu
+  const sameName = !alt || alt.trim() === itemName(lang, it).trim()
   return (
     <div className={`item-row${qty ? ' in-cart' : ''}`}>
       <button type="button" className={`fav${fav ? ' on' : ''}`} aria-label={t('order.favorite')} aria-pressed={fav} onClick={() => onFav(it.id)}>
         <Star size={18} fill={fav ? 'currentColor' : 'none'} />
       </button>
       <button type="button" className="item-main" onClick={() => !qty && onAdd(it.id)}>
-        <span className="item-name">{itemName(lang, it)}{unit && <span className="item-unit"> / {unit}</span>}</span>
-        {alt && <span className="item-alt">{alt}</span>}
+        <span className="item-name">
+          {lang === 'zh' && sameName ? <HuName text={itemName(lang, it)} sourceHu={it.name_hu} entityType="catalog_item" /> : itemName(lang, it)}
+          {unit && <span className="item-unit"> / {unit}</span>}
+        </span>
+        {alt && !(lang === 'zh' && sameName) && (
+          <span className="item-alt">
+            {lang === 'zh' ? <HuName text={alt} entityType="catalog_item" /> : alt}
+          </span>
+        )}
       </button>
       {qty ? (
         <Stepper value={qty} onChange={v => onQty(it.id, v)} unit={unit} size="sm" label={itemName(lang, it)} />

@@ -1,6 +1,7 @@
 import { ClipboardList, Check, Star } from 'lucide-react'
 import { useI18n } from '@/lib/i18n'
 import { categoryColor, categoryLabel, recipeAltName, recipeName, type Recipe, type RecipeCategory } from '@/lib/recipes'
+import { HuName } from '@/ui/HuName'
 
 export function RecipeCard({ recipe, cats, fav, inPrep, onOpen, onFav, onPrep }: {
   recipe: Recipe; cats: RecipeCategory[]; fav: boolean; inPrep: boolean
@@ -21,8 +22,8 @@ export function RecipeCard({ recipe, cats, fav, inPrep, onOpen, onFav, onPrep }:
           {recipe.status === 'draft' && <span className="rcard-draft">{t('rec.draft')}</span>}
         </div>
         <div className="rcard-body">
-          <div className="rcard-name">{name}</div>
-          {alt && <div className="rcard-alt">{alt}</div>}
+          <div className="rcard-name">{alt ? name : <HuName text={name} sourceHu={recipe.hu_name} entityType="catalog_item" />}</div>
+          {alt && <div className="rcard-alt">{lang === 'zh' ? <HuName text={alt} entityType="catalog_item" /> : alt}</div>}
           <div className="rcard-meta">
             {recipe.pack_spec && <span>📦 {recipe.pack_spec}</span>}
             {recipe.vacuum_level && <span>🔧 {recipe.vacuum_level}</span>}

@@ -8,6 +8,7 @@ import { useAction } from '@/lib/useAction'
 import { num } from '@/lib/format'
 import { useFeedback } from '@/ui/feedback'
 import { Button, Empty, Skeleton } from '@/ui/primitives'
+import { HuName } from '@/ui/HuName'
 
 const QK_OPEN = ['kitchen', 'stocktake', 'open']
 const QK_LINES = ['kitchen', 'stocktake', 'lines']
@@ -98,7 +99,7 @@ export function StocktakeTab({ centralId }: { centralId: string | null }) {
         return (
           <div key={r.catalog_item_id} className={`inv-row${r.counted_qty != null ? ' counted' : ''}${r.is_inactive ? ' inactive' : ''}`}>
             <div>
-              <div className="prod-card-name">{r.name_en}
+              <div className="prod-card-name"><HuName text={r.name_en} entityType="catalog_item" />
                 {r.is_inactive && <span className="inactive-badge" style={{ marginLeft: 6 }}>{t('inv.inactiveBadge', { n: r.days_inactive ?? 0 })}</span>}
               </div>
               <div className="prod-card-meta">{t('prod.book')} {num(r.expected_qty)}{r.stock_unit ? ' ' + r.stock_unit : ''}</div>

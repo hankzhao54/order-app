@@ -4,6 +4,7 @@ import type { Lang } from '@/lib/i18n'
 import { fmtShortDate, formatSupplierName, huf, num } from '@/lib/format'
 import type { PriceAlert, PriceAlertMeta, PriceAlertSupplier, PriceOutlier } from '@/lib/analytics'
 import { Badge, Button, Card, Empty, Segmented } from '@/ui/primitives'
+import { HuName } from '@/ui/HuName'
 import type { L } from './labels'
 import {
   filterPriceAlerts,
@@ -136,7 +137,7 @@ export function PriceSurgeSection({
                               <div className="ps-ing-text">
                                 <span className="ps-ing-name">
                                   <span className={`sev-${a.severity}`} aria-hidden style={{ marginRight: 5 }}>●</span>
-                                  {a.ingredient_name}
+                                  <HuName text={a.ingredient_name} entityType="ingredient" />
                                 </span>
                                 <span className="muted small">
                                   {fmtShortDate(a.last_at)} · {L('psPriorDays').replace('{n}', String(a.prior_days))}
@@ -252,7 +253,7 @@ export function PriceSurgeSection({
                     <div className="ps-item-top">
                       <div className="ps-item-title">
                         <span className={`sev-${a.severity}`} aria-hidden>●</span>
-                        <span className="ps-ing-name">{a.ingredient_name}</span>
+                        <span className="ps-ing-name"><HuName text={a.ingredient_name} entityType="ingredient" /></span>
                       </div>
                       <b className="ps-item-impact text-bad">{formatSignedHuf(a.est_cost_impact, lang)}</b>
                     </div>
@@ -372,7 +373,7 @@ export function PriceSurgeSection({
                       <tr key={`${o.doc_id}-${o.ingredient_name}-${idx}`}>
                         <td>
                           <div className="ps-ing-text">
-                            <span className="ps-ing-name">{o.ingredient_name}</span>
+                            <span className="ps-ing-name"><HuName text={o.ingredient_name} entityType="ingredient" /></span>
                             <span className="muted small">{unitNote}</span>
                           </div>
                         </td>
@@ -409,7 +410,7 @@ export function PriceSurgeSection({
                 return (
                   <div className="ps-item" key={`${o.doc_id}-${o.ingredient_name}-${idx}`}>
                     <div className="ps-item-top">
-                      <span className="ps-ing-name">{o.ingredient_name}</span>
+                      <span className="ps-ing-name"><HuName text={o.ingredient_name} entityType="ingredient" /></span>
                       <Badge tone="bad">{formatOutlierRatio(o.ratio, lang)}</Badge>
                     </div>
                     <div className="ps-item-mid">
