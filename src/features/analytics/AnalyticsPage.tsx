@@ -1,30 +1,31 @@
 import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
-import { Info } from 'lucide-react'
+import { Calendar, Info } from 'lucide-react'
 import { useI18n } from '@/lib/i18n'
-import { huf, num, fmtShortDate } from '@/lib/format'
+import { huf, num, fmtShortDate, fmtDate } from '@/lib/format'
 import { Card, Empty, PageHeader, Segmented, Select, Skeleton, Stat } from '@/ui/primitives'
 import * as an from '@/lib/analytics'
 import { useL } from './labels'
 import { AreaChart, Columns } from './Charts'
+import {
+  DATE_PRESETS,
+  type DatePreset,
+  computeDateWindow,
+  defaultSalesBucket,
+  formatDateRange,
+  getFoodCostDisplay,
+  presetLabelKey,
+} from './datePresets'
 
 type Tab = 'overview' | 'sales' | 'purchasing' | 'inventory'
-type Range = '30' | '90' | '12m' | 'all'
 
-function addDays(iso: string, n: number): string {
-  const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n)
-  return d.toISOString().slice(0, 10)
-}
-
-function useRange(scope: an.ScopeInfo | undefined, range: Range) {
+function useRange(scope: an.ScopeInfo | undefined, range: DatePreset) {
   return useMemo(() => {
-    if (!scope) return { from: undefined, to: undefined }
-    const to = scope.max_date
-    const from = range === 'all' ? scope.min_date
-      : range === '12m' ? addDays(to, -364)
-      : range === '90' ? addDays(to, -89) : addDays(to, -29)
-    return { from, to }
+    if (!scope) {
+      return { from: undefined, to: undefined, days: null as number | null, prevFrom: undefined, prevTo: undefined }
+    }
+    return computeDateWindow(scope, range)
   }, [scope, range])
 }
 
@@ -61,15 +62,27 @@ export default function AnalyticsPage() {
 
 type Props = { L: (k: string) => string; scope: an.ScopeInfo }
 
-function RangeBar({ L, range, setRange, net, setNet }: {
-  L: (k: string) => string; range: Range; setRange: (r: Range) => void; net?: boolean; setNet?: (b: boolean) => void
+function RangeBar({ L, range, setRange, from, to, net, setNet }: {
+  L: (k: string) => string; range: DatePreset; setRange: (r: DatePreset) => void
+  from?: string; to?: string; net?: boolean; setNet?: (b: boolean) => void
 }) {
+  const rangeText = formatDateRange(from, to)
+  const fullTitle = from && to ? (from === to ? from : `${from} ~ ${to}`) : undefined
   return (
-    <div className="toolbar wrap" style={{ marginBottom: 12 }}>
-      <Segmented size="sm" value={range} onChange={setRange} options={[
-        { value: '30', label: L('r30') }, { value: '90', label: L('r90') },
-        { value: '12m', label: L('r12m') }, { value: 'all', label: L('all') },
-      ]} />
+    <div className="an-range-bar">
+      <Segmented
+        className="an-range-seg"
+        size="sm"
+        value={range}
+        onChange={setRange}
+        options={DATE_PRESETS.map(p => ({ value: p, label: L(presetLabelKey(p)) }))}
+      />
+      {from && to && (
+        <span className="an-date-range" title={fullTitle}>
+          <Calendar size={13} aria-hidden />
+          <span>{rangeText}</span>
+        </span>
+      )}
       <span className="grow" />
       {setNet && <Segmented size="sm" value={net ? 'net' : 'gross'} onChange={v => setNet(v === 'net')}
         options={[{ value: 'net', label: L('net') }, { value: 'gross', label: L('gross') }]} />}
@@ -79,11 +92,15 @@ function RangeBar({ L, range, setRange, net, setNet }: {
 
 // ---- 1. Overview & store margin ------------------------------------------------------------------
 function Overview({ L, scope }: Props) {
-  const [range, setRange] = useState<Range>('90')
+  const [range, setRange] = useState<DatePreset>('90')
   const [net, setNet] = useState(true)
   const [storeId, setStoreId] = useState<'group' | number>('group')
-  const { from, to } = useRange(scope, range)
-  const q = useQuery({ queryKey: ['an', 'ov', from, to, net], queryFn: () => an.getOverview({ from, to, net }), enabled: !!from })
+  const { from, to, days, prevFrom, prevTo } = useRange(scope, range)
+  const q = useQuery({
+    queryKey: ['an', 'ov', from, to, net, days],
+    queryFn: () => an.getOverview({ from, to, net, days }),
+    enabled: !!from,
+  })
   const extPos = new Set(scope.warehouses.filter(w => w.is_external_pos).map(w => w.warehouse_name))
 
   // Single-store roles (e.g. store_manager) are pinned to their own store: no group/other-store
@@ -94,31 +111,37 @@ function Overview({ L, scope }: Props) {
   const o = q.data!
   const k = o.kpis
   const single = multiStore && storeId !== 'group' ? o.stores.find(s => s.restaurant_id === storeId) : null
-  const light = k.food_cost_light
+  const fc = getFoodCostDisplay(k, { from: o.from, to: o.to })
+  const deltaPct = single && single.revenue_delta_pct !== undefined ? single.revenue_delta_pct : k.revenue_delta_pct
+  const effPrevFrom = o.prev_from ?? prevFrom
+  const effPrevTo = o.prev_to ?? prevTo
+  const prevRangeText = effPrevFrom && effPrevTo ? formatDateRange(effPrevFrom, effPrevTo) : null
   const scopeNote = single
     ? L('storeNote').replace('{s}', single.store)
     : L('consolidatedNote').replace('{n}', String(scope.restaurants.length))
-  const periodLabel = L(range === 'all' ? 'all' : `r${range}`)
+  const periodLabel = L(presetLabelKey(range))
   // Bind each segment's internal spaces with a no-break space so the label only ever
   // wraps at the " · " separators — never splitting "90 天" / "90 nap" and dropping the
   // trailing unit onto a line of its own inside the narrow KPI card.
   const bind = (s: string) => s.replace(/ /g, '\u00A0')
   const revLabel = `${L('revenue')} · ${bind(single ? single.store : L('groupTotal'))} · ${bind(periodLabel)}`
+  const vsPrevLabel = prevRangeText ? `${L('vsPrev')} · ${bind(prevRangeText)}` : L('vsPrev')
+  const foodCostLabel = fc.isSingleDay ? `${L('foodCost')} · ${bind(L('foodCostSingleDayShort'))}` : L('foodCost')
 
   return (
     <>
-      <RangeBar L={L} range={range} setRange={setRange} net={net} setNet={setNet} />
-      <div className="toolbar" style={{ marginBottom: 12 }}>
-        {multiStore && <Segmented size="sm" value={storeId === 'group' ? 'group' : 'store'} onChange={v => setStoreId(v === 'group' ? 'group' : (o.stores[0]?.restaurant_id ?? 'group'))}
-          options={[{ value: 'group', label: L('group') }, { value: 'store', label: L('byStore') }]} />}
-        {multiStore && storeId !== 'group' && (
-          <Select value={String(storeId)} onChange={e => setStoreId(Number(e.target.value))}>
-            {o.stores.map(s => <option key={s.restaurant_id} value={s.restaurant_id}>{s.store}</option>)}
-          </Select>
-        )}
-        <span className="grow" />
-        <span className="muted small">{fmtShortDate(o.from)} – {fmtShortDate(o.to)}</span>
-      </div>
+      <RangeBar L={L} range={range} setRange={setRange} from={o.from} to={o.to} net={net} setNet={setNet} />
+      {multiStore && (
+        <div className="toolbar" style={{ marginBottom: 12 }}>
+          <Segmented size="sm" value={storeId === 'group' ? 'group' : 'store'} onChange={v => setStoreId(v === 'group' ? 'group' : (o.stores[0]?.restaurant_id ?? 'group'))}
+            options={[{ value: 'group', label: L('group') }, { value: 'store', label: L('byStore') }]} />
+          {storeId !== 'group' && (
+            <Select value={String(storeId)} onChange={e => setStoreId(Number(e.target.value))}>
+              {o.stores.map(s => <option key={s.restaurant_id} value={s.restaurant_id}>{s.store}</option>)}
+            </Select>
+          )}
+        </div>
+      )}
       <p className={`note ${single ? 'note-accent' : 'note-info'} gap-1`} style={{ marginBottom: 12 }}>
         <span className="dot" /><b>{scopeNote}</b>
       </p>
@@ -126,18 +149,40 @@ function Overview({ L, scope }: Props) {
       {/* 8 morning KPIs */}
       <div className="stats">
         <Stat value={huf(single ? single.revenue : k.revenue)} label={revLabel} />
-        <Stat tone={k.revenue_delta_pct == null ? 'neutral' : k.revenue_delta_pct >= 0 ? 'ok' : 'bad'}
-          value={k.revenue_delta_pct == null ? '—' : `${k.revenue_delta_pct > 0 ? '+' : ''}${k.revenue_delta_pct}%`} label={L('vsPrev')} />
+        <Stat tone={deltaPct == null ? 'neutral' : deltaPct >= 0 ? 'ok' : 'bad'}
+          value={deltaPct == null ? '—' : `${deltaPct > 0 ? '+' : ''}${deltaPct}%`} label={vsPrevLabel} />
         <Stat value={num(single ? single.receipts : k.receipts)} label={L('receipts')} />
         <Stat value={(single ? single.avg_check : k.avg_check) != null ? huf(single ? single.avg_check! : k.avg_check!) : '—'} label={L('avgCheck')} />
         <Stat value={num(single ? single.guests : k.guests)} label={L('guests')} />
         <Stat tone={(single ? single.storno : k.storno_rate) ? 'warn' : 'neutral'}
           value={single ? `${single.storno}` : k.storno_rate != null ? `${k.storno_rate}%` : '—'} label={L('stornoRate')} />
         <Stat value={huf(k.purchases)} label={L('purchases')} />
-        <Stat tone={light === 'red' ? 'bad' : light === 'amber' ? 'warn' : light === 'green' ? 'ok' : 'neutral'}
-          value={<span><span className={`an-light ${light}`} />{k.food_cost_pct != null ? `${k.food_cost_pct}%` : '—'}</span>} label={L('foodCost')} />
+        {/* Food cost %: single-day ("Yesterday") and incomplete goods-in windows suppress the
+            traffic light and use neutral styling so missing daily deliveries never mislead. */}
+        <Stat tone={fc.tone}
+          value={<span>{fc.showLight && <span className={`an-light ${fc.light}`} />}{k.food_cost_pct != null ? `${k.food_cost_pct}%` : '—'}</span>}
+          label={foodCostLabel} />
       </div>
-      <p className="note note-info row gap-1"><Info size={16} /><span>{L('foodCostHint')}</span></p>
+      {(fc.isSingleDay || fc.isDataIncomplete) && (
+        <p className="note note-info gap-1" style={{ marginBottom: 8 }}>
+          <span className="dot" />
+          <span>
+            <b>{fc.isSingleDay ? L('foodCostSingleDay') : L('foodCostIncomplete')}</b>
+            {fc.isSingleDay && <>：{L('foodCostSingleDayHint')}</>}
+            {fc.stores.length > 0 && (
+              <>
+                {fc.isSingleDay ? ' ' : '：'}
+                {fc.stores.map(s =>
+                  `${s.warehouse_name ?? s.warehouse_id} · ${L('lastPurchaseDoc')} ${s.last_doc ? fmtDate(s.last_doc) : '—'}`
+                ).join('；')}
+              </>
+            )}
+          </span>
+        </p>
+      )}
+      <p className="note note-info gap-1"><Info size={16} />
+        <span>{L('foodCostHint')}<br /><span className="muted small">{L('foodCostExplain1')} {L('foodCostExplain2')}</span></span>
+      </p>
 
       {/* per-store margin table */}
       <Card className="table-wrap">
@@ -163,13 +208,17 @@ function Overview({ L, scope }: Props) {
 
 // ---- 2. Sales ------------------------------------------------------------------------------------
 function Sales({ L, scope }: Props) {
-  const [range, setRange] = useState<Range>('12m')
+  const [range, setRange] = useState<DatePreset>('12m')
   const [net, setNet] = useState(true)
   const [bucket, setBucket] = useState<'day' | 'week' | 'month'>('month')
-  const { from, to } = useRange(scope, range)
-  const trend = useQuery({ queryKey: ['an', 'trend', from, to, bucket, net], queryFn: () => an.getSalesTrend({ from, to, bucket, net }), enabled: !!from })
-  const top = useQuery({ queryKey: ['an', 'top', from, to], queryFn: () => an.getTopItems({ from, to, limit: 15 }), enabled: !!from })
-  const hourly = useQuery({ queryKey: ['an', 'hourly', from, to], queryFn: () => an.getHourly({ from, to }), enabled: !!from })
+  const onRangeChange = (next: DatePreset) => {
+    setRange(next)
+    setBucket(defaultSalesBucket(next))
+  }
+  const { from, to, days } = useRange(scope, range)
+  const trend = useQuery({ queryKey: ['an', 'trend', from, to, bucket, net, days], queryFn: () => an.getSalesTrend({ from, to, bucket, net, days }), enabled: !!from })
+  const top = useQuery({ queryKey: ['an', 'top', from, to, days], queryFn: () => an.getTopItems({ from, to, limit: 15, days }), enabled: !!from })
+  const hourly = useQuery({ queryKey: ['an', 'hourly', from, to, days], queryFn: () => an.getHourly({ from, to, days }), enabled: !!from })
 
   const series = trend.data?.series ?? []
   const points = series.map(p => ({ label: fmtShortDate(p.bucket), value: p.revenue }))
@@ -179,7 +228,7 @@ function Sales({ L, scope }: Props) {
 
   return (
     <>
-      <RangeBar L={L} range={range} setRange={setRange} net={net} setNet={setNet} />
+      <RangeBar L={L} range={range} setRange={onRangeChange} from={trend.data?.from ?? from} to={trend.data?.to ?? to} net={net} setNet={setNet} />
       <Card>
         <div className="row between"><b>{L('salesTrend')}</b>
           <Segmented size="sm" value={bucket} onChange={setBucket} options={[
@@ -218,9 +267,9 @@ function Sales({ L, scope }: Props) {
 
 // ---- 3. Purchasing & cost ------------------------------------------------------------------------
 function Purchasing({ L, scope }: Props) {
-  const [range, setRange] = useState<Range>('12m')
-  const { from, to } = useRange(scope, range)
-  const q = useQuery({ queryKey: ['an', 'purch', from, to], queryFn: () => an.getPurchasing({ from, to }), enabled: !!from })
+  const [range, setRange] = useState<DatePreset>('12m')
+  const { from, to, days } = useRange(scope, range)
+  const q = useQuery({ queryKey: ['an', 'purch', from, to, days], queryFn: () => an.getPurchasing({ from, to, days }), enabled: !!from })
   if (q.isPending) return <Skeleton rows={6} />
   const p = q.data!
   const trend = p.trend.map(t => ({ label: fmtShortDate(t.business_month), value: t.net }))
@@ -228,10 +277,11 @@ function Purchasing({ L, scope }: Props) {
 
   return (
     <>
-      <RangeBar L={L} range={range} setRange={setRange} />
+      <RangeBar L={L} range={range} setRange={setRange} from={p.from} to={p.to} />
       <Card>
         <b>{L('purchTrend')}</b>
         <div className="an-chart">{trend.length ? <AreaChart points={trend} fmt={huf} /> : <Empty title={L('empty')} />}</div>
+        <p className="note note-info gap-1" style={{ marginTop: 8 }}><Info size={16} /><span className="small">{L('purchTrendNote')}</span></p>
       </Card>
 
       <div className="an-grid cols2" style={{ marginTop: 14 }}>

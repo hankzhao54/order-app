@@ -445,6 +445,18 @@
 .an-col-lbl { font-size: 10px; color: var(--text-2); margin-top: 3px; }
 .an-light { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
 .an-light.green { background: var(--ok); } .an-light.amber { background: var(--warn); } .an-light.red { background: var(--bad); } .an-light.na { background: var(--border-strong); }
+.an-range-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; min-width: 0; max-width: 100%; }
+.an-range-seg { flex-wrap: wrap; overflow-x: visible; max-width: 100%; }
+.an-date-range {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 12.5px; font-weight: 560; font-variant-numeric: tabular-nums; white-space: nowrap;
+  color: var(--text-2); background: var(--surface-2); border: 1px solid var(--border);
+  padding: 4px 9px; border-radius: 999px;
+}
+@media (max-width: 480px) {
+  .an-range-seg { width: 100%; }
+  .an-range-seg button { padding: 0 8px; font-size: 12.5px; min-height: 30px; flex: 1 1 auto; justify-content: center; }
+}
 .an-badge-ext { font-size: 11px; color: var(--warn); background: color-mix(in srgb, var(--warn) 15%, transparent); padding: 2px 7px; border-radius: 999px; white-space: nowrap; }
 .sev-P0 { color: var(--bad); font-weight: 700; } .sev-P1 { color: var(--warn); font-weight: 600; } .sev-P2 { color: var(--text-2); }
 

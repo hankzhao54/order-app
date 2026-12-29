@@ -41,11 +41,11 @@ export function Card({ className = '', children, ...rest }: HTMLAttributes<HTMLD
 
 export interface SegOption<T extends string> { value: T; label: ReactNode; count?: number }
 
-export function Segmented<T extends string>({ value, onChange, options, size = 'md', ariaLabel }: {
-  value: T; onChange: (v: T) => void; options: SegOption<T>[]; size?: 'sm' | 'md'; ariaLabel?: string
+export function Segmented<T extends string>({ value, onChange, options, size = 'md', ariaLabel, className = '' }: {
+  value: T; onChange: (v: T) => void; options: SegOption<T>[]; size?: 'sm' | 'md'; ariaLabel?: string; className?: string
 }) {
   return (
-    <div className={`seg seg-${size}`} role="tablist" aria-label={ariaLabel}>
+    <div className={`seg seg-${size}${className ? ` ${className}` : ''}`} role="tablist" aria-label={ariaLabel}>
       {options.map(o => (
         <button
           key={o.value}
