@@ -179,6 +179,7 @@ export interface DqIssue {
   params: {
     value?: number; qty?: number; unit?: string | null
     unit_price?: number; price_unit?: string | null
+    price_source?: 'valuation' | 'last_only' | 'qty_nonpositive' | 'flag'
     category?: string | null; pct?: number; raw_code?: string
   }
 }

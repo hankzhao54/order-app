@@ -8,7 +8,7 @@ import { useI18n, itemName } from '@/lib/i18n'
 import type { MessageKey } from '@/lib/i18n/en'
 import { useCatalog, useLocations } from '@/lib/refdata'
 import { rangeStartISO, todayISO } from '@/lib/dates'
-import { fmtDateTime, huf, matches, num } from '@/lib/format'
+import { fmtDateTime, formatSupplierName, huf, matches, num } from '@/lib/format'
 import { downloadCSV } from '@/lib/csv'
 import { Card, Empty, Input, PageHeader, Segmented, Select, Skeleton, Stat } from '@/ui/primitives'
 import { fillRate, orderVolume, type FillStats } from '@/lib/reports'
@@ -55,7 +55,7 @@ function Spend({ range }: { range: Range }) {
         ...b,
         cost: price ? Number(b.quantity) * price.unit : 0,
         hasPrice: !!price,
-        supplier: price?.supplierId ? supName.get(price.supplierId) || '—' : '—',
+        supplier: price?.supplierId ? formatSupplierName(supName.get(price.supplierId), lang) : formatSupplierName(null, lang),
         store: (b.target_location_id && locName.get(b.target_location_id)) || '—',
         label: b.catalog_item_id && cat.get(b.catalog_item_id) ? itemName(lang, cat.get(b.catalog_item_id)) : b.item_name,
       }

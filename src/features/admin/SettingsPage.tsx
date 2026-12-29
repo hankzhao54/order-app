@@ -11,8 +11,12 @@ import { useFeedback } from '@/ui/feedback'
 import { Button, Card, Field, Input, PageHeader, Select, Skeleton } from '@/ui/primitives'
 import type { CutoffConfig } from '@/lib/types'
 
+function weekdayLocale(lang: string): string {
+  return lang === 'hu' ? 'hu-HU' : lang === 'zh' ? 'zh-CN' : 'en-GB'
+}
+
 export default function SettingsPage() {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   const fb = useFeedback()
   const qc = useQueryClient()
   const cutoff = useCutoff()
@@ -22,7 +26,7 @@ export default function SettingsPage() {
   if (!cfg) return <div className="page"><Skeleton rows={3} /></div>
 
   const days = [1, 2, 3, 4, 5, 6, 7]
-  const dayName = (d: number) => new Intl.DateTimeFormat(undefined, { weekday: 'long' }).format(new Date(Date.UTC(2024, 0, d)))
+  const dayName = (d: number) => new Intl.DateTimeFormat(weekdayLocale(lang), { weekday: 'long' }).format(new Date(Date.UTC(2024, 0, d)))
   async function save() {
     setBusy(true)
     try {
@@ -105,7 +109,7 @@ function ActivityCard() {
 
 /** Sender block of the delivery notes + the delivery weekday. */
 function CompanyCard() {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   const fb = useFeedback()
   const qc = useQueryClient()
   const company = useCompanyInfo()
@@ -113,7 +117,7 @@ function CompanyCard() {
   const [busy, setBusy] = useState(false)
   useEffect(() => { if (company.data && !v) setV(company.data) }, [company.data, v])
   if (!v) return null
-  const dayName = (d: number) => new Intl.DateTimeFormat(undefined, { weekday: 'long' }).format(new Date(Date.UTC(2024, 0, d)))
+  const dayName = (d: number) => new Intl.DateTimeFormat(weekdayLocale(lang), { weekday: 'long' }).format(new Date(Date.UTC(2024, 0, d)))
   const set = (k: keyof CompanyInfo) => (e: { target: { value: string } }) => setV({ ...v, [k]: e.target.value })
   async function save() {
     setBusy(true)

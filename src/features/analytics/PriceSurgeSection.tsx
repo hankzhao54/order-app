@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState } from 'react'
 import { AlertTriangle, ArrowRight, ChevronDown, ChevronRight } from 'lucide-react'
 import type { Lang } from '@/lib/i18n'
-import { fmtShortDate, huf, num } from '@/lib/format'
+import { fmtShortDate, formatSupplierName, huf, num } from '@/lib/format'
 import type { PriceAlert, PriceAlertMeta, PriceAlertSupplier, PriceOutlier } from '@/lib/analytics'
 import { Badge, Button, Card, Empty, Segmented } from '@/ui/primitives'
 import type { L } from './labels'
@@ -107,7 +107,7 @@ export function PriceSurgeSection({
                     const rowKey = `${a.ingredient_name}::${a.std_unit}`
                     const unitLbl = formatPriceUnit(a.std_unit, lang)
                     const qtyUnitLbl = formatStdUnit(a.std_unit, lang)
-                    const supLbl = formatSupplierLabel(a)
+                    const supLbl = formatSupplierLabel(a, lang)
                     const bd = a.supplier_breakdown ?? []
                     const hasBd = bd.length > 0
                     const isOpen = !!expanded[rowKey]
@@ -147,15 +147,15 @@ export function PriceSurgeSection({
                           </td>
                           <td><span className="ps-unit-pill">{unitLbl}</span></td>
                           <td className="num ps-nowrap">
-                            <span className="muted">{formatUnitAmount(a.baseline_price)}</span>
+                            <span className="muted">{formatUnitAmount(a.baseline_price, lang)}</span>
                             <ArrowRight size={13} className="ps-arrow" aria-hidden />
-                            <b>{formatUnitAmount(a.last_price)}</b>
+                            <b>{formatUnitAmount(a.last_price, lang)}</b>
                           </td>
                           <td className={`num ps-nowrap ${(a.pct_change ?? 0) >= 20 ? 'text-bad' : 'text-warn'}`}>
-                            <b>{formatSignedPct(a.pct_change)}</b>
+                            <b>{formatSignedPct(a.pct_change, lang)}</b>
                           </td>
                           <td className="num ps-nowrap">
-                            <b className="text-bad">{formatSignedHuf(a.est_cost_impact)}</b>
+                            <b className="text-bad">{formatSignedHuf(a.est_cost_impact, lang)}</b>
                             {hikeCount > 1 && (
                               <div className="muted small">{L('psSupHikeBadge').replace('{n}', String(hikeCount))}</div>
                             )}
@@ -202,23 +202,23 @@ export function PriceSurgeSection({
                                             '—'
                                           ) : s.baseline_price != null ? (
                                             <>
-                                              <span className="muted">{formatUnitAmount(s.baseline_price)}</span>
+                                              <span className="muted">{formatUnitAmount(s.baseline_price, lang)}</span>
                                               <ArrowRight size={12} className="ps-arrow" aria-hidden />
-                                              <b>{formatUnitAmount(s.last_price)}</b>
+                                              <b>{formatUnitAmount(s.last_price, lang)}</b>
                                             </>
                                           ) : (
-                                            <span>{formatUnitAmount(s.last_price)}</span>
+                                            <span>{formatUnitAmount(s.last_price, lang)}</span>
                                           )}
                                         </td>
                                         <td className={`num ps-nowrap ${s.is_hike ? ((s.pct_change ?? 0) >= 20 ? 'text-bad' : 'text-warn') : 'muted'}`}>
-                                          {s.is_blank_supplier || s.pct_change == null ? '—' : formatSignedPct(s.pct_change)}
+                                          {s.is_blank_supplier || s.pct_change == null ? '—' : formatSignedPct(s.pct_change, lang)}
                                         </td>
                                         <td className="num ps-nowrap">
-                                          {num(s.qty90)} {qtyUnitLbl}
+                                          {num(s.qty90, 2, lang)} {qtyUnitLbl}
                                         </td>
                                         <td className="num ps-nowrap">
                                           {s.is_hike && s.est_cost_impact > 0
-                                            ? <b className="text-bad">{formatSignedHuf(s.est_cost_impact)}</b>
+                                            ? <b className="text-bad">{formatSignedHuf(s.est_cost_impact, lang)}</b>
                                             : <span className="muted small">{L('psUncounted')}</span>}
                                         </td>
                                       </tr>
@@ -242,7 +242,7 @@ export function PriceSurgeSection({
                 const rowKey = `${a.ingredient_name}::${a.std_unit}`
                 const unitLbl = formatPriceUnit(a.std_unit, lang)
                 const qtyUnitLbl = formatStdUnit(a.std_unit, lang)
-                const supLbl = formatSupplierLabel(a)
+                const supLbl = formatSupplierLabel(a, lang)
                 const bd = a.supplier_breakdown ?? []
                 const hasBd = bd.length > 0
                 const isOpen = !!expanded[rowKey]
@@ -254,17 +254,17 @@ export function PriceSurgeSection({
                         <span className={`sev-${a.severity}`} aria-hidden>●</span>
                         <span className="ps-ing-name">{a.ingredient_name}</span>
                       </div>
-                      <b className="ps-item-impact text-bad">{formatSignedHuf(a.est_cost_impact)}</b>
+                      <b className="ps-item-impact text-bad">{formatSignedHuf(a.est_cost_impact, lang)}</b>
                     </div>
                     <div className="ps-item-mid">
                       <span className="ps-price-flow">
-                        <span className="muted">{formatUnitAmount(a.baseline_price)}</span>
+                        <span className="muted">{formatUnitAmount(a.baseline_price, lang)}</span>
                         <ArrowRight size={12} className="ps-arrow" aria-hidden />
-                        <b>{formatUnitAmount(a.last_price)}</b>
+                        <b>{formatUnitAmount(a.last_price, lang)}</b>
                         <span className="ps-unit-pill">{unitLbl}</span>
                       </span>
                       <span className={`ps-pct-pill ${(a.pct_change ?? 0) >= 20 ? 'bad' : 'warn'}`}>
-                        {formatSignedPct(a.pct_change)}
+                        {formatSignedPct(a.pct_change, lang)}
                       </span>
                     </div>
                     <div className="ps-item-foot">
@@ -297,20 +297,20 @@ export function PriceSurgeSection({
                             <div className="ps-mobile-bd-top">
                               <span className="ps-sup-name">{breakdownSupplierTitle(s, L)}</span>
                               {s.is_hike && s.est_cost_impact > 0
-                                ? <b className="text-bad ps-nowrap">{formatSignedHuf(s.est_cost_impact)}</b>
+                                ? <b className="text-bad ps-nowrap">{formatSignedHuf(s.est_cost_impact, lang)}</b>
                                 : <span className="small muted ps-nowrap">{L('psUncounted')}</span>}
                             </div>
                             <div className="ps-mobile-bd-sub small">
                               {s.is_blank_supplier ? (
-                                <span>{num(s.qty90)} {qtyUnitLbl} · {L('psBlankNote')}</span>
+                                <span>{num(s.qty90, 2, lang)} {qtyUnitLbl} · {L('psBlankNote')}</span>
                               ) : (
                                 <>
                                   <span className="ps-nowrap">
-                                    {s.baseline_price != null ? `${formatUnitAmount(s.baseline_price)} → ` : ''}
-                                    {formatUnitAmount(s.last_price)} {unitLbl}
-                                    {s.pct_change != null ? ` (${formatSignedPct(s.pct_change)})` : ''}
+                                    {s.baseline_price != null ? `${formatUnitAmount(s.baseline_price, lang)} → ` : ''}
+                                    {formatUnitAmount(s.last_price, lang)} {unitLbl}
+                                    {s.pct_change != null ? ` (${formatSignedPct(s.pct_change, lang)})` : ''}
                                   </span>
-                                  <span className="ps-nowrap">{num(s.qty90)} {qtyUnitLbl}</span>
+                                  <span className="ps-nowrap">{num(s.qty90, 2, lang)} {qtyUnitLbl}</span>
                                 </>
                               )}
                             </div>
@@ -377,21 +377,21 @@ export function PriceSurgeSection({
                           </div>
                         </td>
                         <td className="num ps-nowrap">
-                          <b className="text-bad">{formatUnitAmount(o.norm_price)}</b>
-                          <span className="muted small"> / {formatUnitAmount(o.median_price)}</span>
+                          <b className="text-bad">{formatUnitAmount(o.norm_price, lang)}</b>
+                          <span className="muted small"> / {formatUnitAmount(o.median_price, lang)}</span>
                         </td>
                         <td className="num ps-nowrap">
-                          <Badge tone="bad">{formatOutlierRatio(o.ratio)}</Badge>
+                          <Badge tone="bad">{formatOutlierRatio(o.ratio, lang)}</Badge>
                         </td>
                         <td>
                           <div className="ps-ing-text">
                             <span>{o.warehouse_name ?? '—'}</span>
-                            <span className="muted small">{o.supplier_name?.trim() || L('psBlankSupplier')}</span>
+                            <span className="muted small">{formatSupplierName(o.supplier_name, lang)}</span>
                           </div>
                         </td>
                         <td className="num ps-nowrap">
                           <div>{fmtShortDate(o.purchase_date)}</div>
-                          <div className="muted small">{huf(o.line_total_net)}</div>
+                          <div className="muted small">{huf(o.line_total_net, lang)}</div>
                         </td>
                       </tr>
                     )
@@ -410,19 +410,19 @@ export function PriceSurgeSection({
                   <div className="ps-item" key={`${o.doc_id}-${o.ingredient_name}-${idx}`}>
                     <div className="ps-item-top">
                       <span className="ps-ing-name">{o.ingredient_name}</span>
-                      <Badge tone="bad">{formatOutlierRatio(o.ratio)}</Badge>
+                      <Badge tone="bad">{formatOutlierRatio(o.ratio, lang)}</Badge>
                     </div>
                     <div className="ps-item-mid">
                       <span className="ps-price-flow">
-                        <b className="text-bad">{formatUnitAmount(o.norm_price)}</b>
-                        <span className="muted small">/ {formatUnitAmount(o.median_price)}</span>
+                        <b className="text-bad">{formatUnitAmount(o.norm_price, lang)}</b>
+                        <span className="muted small">/ {formatUnitAmount(o.median_price, lang)}</span>
                         <span className="ps-unit-pill">{unitNote}</span>
                       </span>
-                      <span className="small ps-nowrap">{huf(o.line_total_net)}</span>
+                      <span className="small ps-nowrap">{huf(o.line_total_net, lang)}</span>
                     </div>
                     <div className="ps-item-foot">
                       <span className="muted small">
-                        {[o.warehouse_name, o.supplier_name?.trim() || L('psBlankSupplier')].filter(Boolean).join(' · ')}
+                        {[o.warehouse_name, formatSupplierName(o.supplier_name, lang)].filter(Boolean).join(' · ')}
                       </span>
                       <span className="muted small ps-item-date">{fmtShortDate(o.purchase_date)}</span>
                     </div>

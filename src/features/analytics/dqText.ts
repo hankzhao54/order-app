@@ -6,7 +6,7 @@
 // zh / hu / en. Every known code has text in all three languages (asserted by dqText.test.ts); an
 // unrecognised code falls back to a generic readable line (the raw code goes to the console only).
 import type { Lang } from '@/lib/i18n'
-import { huf, hufUnit, qtyUnit } from '@/lib/format'
+import { formatNumber, huf, hufUnit, qtyUnit } from '@/lib/format'
 import type { DqIssue } from '@/lib/analytics'
 
 // Severity → plain words (no P0/P1/P2 on screen).  P0 严重 / P1 需核对 / P2 提示
@@ -51,39 +51,51 @@ const u = (p: P) => p.price_unit || p.unit || ''
 type Builder = (p: P) => string
 const CANONICAL: Record<string, Record<Lang, Builder>> = {
   stock_value_high: {
-    zh: p => `库存金额过高：${huf(p.value ?? 0)}，超过 ${huf(2_000_000)}`,
-    hu: p => `Túl magas készletérték: ${huf(p.value ?? 0)} (${huf(2_000_000)} felett)`,
-    en: p => `Stock value too high: ${huf(p.value ?? 0)} (over ${huf(2_000_000)})`,
+    zh: p => `库存金额过高：${huf(p.value ?? 0, 'zh')}，超过 ${huf(2_000_000, 'zh')}`,
+    hu: p => `Túl magas készletérték: ${huf(p.value ?? 0, 'hu')} (${huf(2_000_000, 'hu')} felett)`,
+    en: p => `Stock value too high: ${huf(p.value ?? 0, 'en')} (over ${huf(2_000_000, 'en')})`,
   },
   unit_price_abnormal: {
-    zh: p => `单价异常（疑单位错配）：每 ${u(p)} ${hufUnit(p.unit_price ?? 0)}，正常应低于 ${huf(unitPriceThreshold(p))}`,
-    hu: p => `Rendellenes egységár (lehet mértékegység-hiba): ${hufUnit(p.unit_price ?? 0)}/${u(p)}, ${huf(unitPriceThreshold(p))} alatt kellene`,
-    en: p => `Abnormal unit price (unit mismatch?): ${hufUnit(p.unit_price ?? 0)}/${u(p)} — should be under ${huf(unitPriceThreshold(p))}`,
+    zh: p => {
+      if (p.price_source === 'last_only') return '最近进货录入单价异常（疑单位错配），未计入当前账面估值'
+      if (p.price_source === 'qty_nonpositive' || p.unit_price == null) return '单价异常（疑单位错配），当前账面数量 ≤ 0'
+      return `单价异常（疑单位错配）：每 ${u(p)} ${hufUnit(p.unit_price, 'zh')}，正常应低于 ${huf(unitPriceThreshold(p), 'zh')}`
+    },
+    hu: p => {
+      if (p.price_source === 'last_only') return 'Utolsó beszerzési egységár gyanús (mértékegység-hiba?), a jelenlegi könyv szerinti értéket nem torzítja'
+      if (p.price_source === 'qty_nonpositive' || p.unit_price == null) return 'Rendellenes egységár (mértékegység-hiba?), könyv szerinti mennyiség ≤ 0'
+      return `Rendellenes egységár (lehet mértékegység-hiba): ${hufUnit(p.unit_price, 'hu')}/${u(p)}, ${huf(unitPriceThreshold(p), 'hu')} alatt kellene`
+    },
+    en: p => {
+      if (p.price_source === 'last_only') return 'Last purchase unit price looks abnormal (unit mismatch?); current book valuation is unaffected'
+      if (p.price_source === 'qty_nonpositive' || p.unit_price == null) return 'Abnormal unit price (unit mismatch?), current book qty ≤ 0'
+      return `Abnormal unit price (unit mismatch?): ${hufUnit(p.unit_price, 'en')}/${u(p)} — should be under ${huf(unitPriceThreshold(p), 'en')}`
+    },
   },
   negative_stock: {
-    zh: p => `负库存：账面 ${qtyUnit(p.qty ?? 0, p.unit)}`,
-    hu: p => `Negatív készlet: ${qtyUnit(p.qty ?? 0, p.unit)} könyv szerint`,
-    en: p => `Negative stock: ${qtyUnit(p.qty ?? 0, p.unit)} on book`,
+    zh: p => `负库存：账面 ${qtyUnit(p.qty ?? 0, p.unit, 2, 'zh')}`,
+    hu: p => `Negatív készlet: ${qtyUnit(p.qty ?? 0, p.unit, 2, 'hu')} könyv szerint`,
+    en: p => `Negative stock: ${qtyUnit(p.qty ?? 0, p.unit, 2, 'en')} on book`,
   },
   qty_extreme: {
-    zh: p => `数量异常偏大：账面 ${qtyUnit(p.qty ?? 0, p.unit)}`,
-    hu: p => `Szélsőséges mennyiség: ${qtyUnit(p.qty ?? 0, p.unit)} könyv szerint`,
-    en: p => `Extreme quantity: ${qtyUnit(p.qty ?? 0, p.unit)} on book`,
+    zh: p => `数量异常偏大：账面 ${qtyUnit(p.qty ?? 0, p.unit, 2, 'zh')}`,
+    hu: p => `Szélsőséges mennyiség: ${qtyUnit(p.qty ?? 0, p.unit, 2, 'hu')} könyv szerint`,
+    en: p => `Extreme quantity: ${qtyUnit(p.qty ?? 0, p.unit, 2, 'en')} on book`,
   },
   sold_without_recipe: {
-    zh: p => `在售但缺配方/成本${p.category ? `（${p.category}）` : ''}，售价 ${huf(p.value ?? 0)}`,
-    hu: p => `Menün, recept/költség nélkül${p.category ? ` (${p.category})` : ''}; ár ${huf(p.value ?? 0)}`,
-    en: p => `On menu, no recipe/cost${p.category ? ` (${p.category})` : ''}; price ${huf(p.value ?? 0)}`,
+    zh: p => `在售但缺配方/成本${p.category ? `（${p.category}）` : ''}，售价 ${huf(p.value ?? 0, 'zh')}`,
+    hu: p => `Menün, recept/költség nélkül${p.category ? ` (${p.category})` : ''}; ár ${huf(p.value ?? 0, 'hu')}`,
+    en: p => `On menu, no recipe/cost${p.category ? ` (${p.category})` : ''}; price ${huf(p.value ?? 0, 'en')}`,
   },
   receipt_imbalance: {
-    zh: p => `小票金额不平：合计 ${huf(p.value ?? 0)}${p.pct != null ? `，偏差 ${p.pct}%` : ''}`,
-    hu: p => `A nyugta nem stimmel: összeg ${huf(p.value ?? 0)}${p.pct != null ? `, ${p.pct}% eltérés` : ''}`,
-    en: p => `Receipt does not add up: total ${huf(p.value ?? 0)}${p.pct != null ? `, ${p.pct}% off` : ''}`,
+    zh: p => `小票金额不平：合计 ${huf(p.value ?? 0, 'zh')}${p.pct != null ? `，偏差 ${formatNumber(p.pct, { maxDecimals: 1, lang: 'zh' })}%` : ''}`,
+    hu: p => `A nyugta nem stimmel: összeg ${huf(p.value ?? 0, 'hu')}${p.pct != null ? `, ${formatNumber(p.pct, { maxDecimals: 1, lang: 'hu' })}% eltérés` : ''}`,
+    en: p => `Receipt does not add up: total ${huf(p.value ?? 0, 'en')}${p.pct != null ? `, ${formatNumber(p.pct, { maxDecimals: 1, lang: 'en' })}% off` : ''}`,
   },
   consumption_variance: {
-    zh: p => `用量差异偏大${p.pct != null ? `：${p.pct}%` : ''}`,
-    hu: p => `Nagy fogyáseltérés${p.pct != null ? `: ${p.pct}%` : ''}`,
-    en: p => `High consumption variance${p.pct != null ? `: ${p.pct}%` : ''}`,
+    zh: p => `用量差异偏大${p.pct != null ? `：${formatNumber(p.pct, { maxDecimals: 1, lang: 'zh' })}%` : ''}`,
+    hu: p => `Nagy fogyáseltérés${p.pct != null ? `: ${formatNumber(p.pct, { maxDecimals: 1, lang: 'hu' })}%` : ''}`,
+    en: p => `High consumption variance${p.pct != null ? `: ${formatNumber(p.pct, { maxDecimals: 1, lang: 'en' })}%` : ''}`,
   },
 }
 

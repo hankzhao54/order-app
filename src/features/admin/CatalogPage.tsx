@@ -5,7 +5,7 @@ import * as api from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { useI18n, itemName } from '@/lib/i18n'
 import { QK, useAction } from '@/lib/useAction'
-import { fmtDate, hufUnit, matches, num } from '@/lib/format'
+import { fmtDate, formatSupplierName, hufUnit, matches, num } from '@/lib/format'
 import { todayISO } from '@/lib/dates'
 import { useFeedback } from '@/ui/feedback'
 import { Badge, Button, Card, Empty, Field, Input, PageHeader, Segmented, Select, Skeleton } from '@/ui/primitives'
@@ -249,7 +249,7 @@ function Prices({ item }: { item: CatalogItem }) {
             {(prices.data ?? []).map((p, i) => (
               <tr key={p.id} className={i === 0 ? 'row-hl' : ''}>
                 <td>{fmtDate(p.effective_date)}</td>
-                <td>{p.supplier?.name || '—'}</td>
+                <td>{formatSupplierName(p.supplier?.name)}</td>
                 <td className="num">{num(p.price)} {p.currency}{p.pack_qty ? ` / ${num(p.pack_qty)} ${p.pack_unit || ''}` : ''}</td>
                 <td className="num">{Number(p.pack_qty) > 0 ? `${hufUnit(Number(p.price) / Number(p.pack_qty))} / ${p.pack_unit || t('common.unit')}` : '—'}</td>
                 <td><Button size="sm" variant="ghost" aria-label={t('common.remove')} icon={<Trash2 size={14} />} loading={isBusy(p.id)} onClick={() => run(() => api.deletePrice(p.id), { id: p.id })} /></td>
