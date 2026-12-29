@@ -70,7 +70,7 @@ export default function HistoryPage() {
       <div className="toolbar wrap">
         <Segmented size="sm" value={mode} onChange={setMode} options={[{ value: 'week', label: t('hist.byWeek') }, { value: 'range', label: t('hist.range') }]} />
         {mode === 'week' ? (
-          <div className="row gap-1">
+          <div className="row wrap gap-1">
             <Button size="sm" variant="ghost" aria-label="‹" icon={<ChevronLeft size={16} />} onClick={() => setWeek(w => addDays(w, -7))} />
             <b className="nowrap">{fmtDate(week)} – {fmtDate(addDays(week, 6))}</b>
             {tab === 'orders' && <span className="muted small nowrap">{t('hist.byProductionWeek')}</span>}
@@ -78,7 +78,7 @@ export default function HistoryPage() {
             {week !== thisMonday() && <Button size="sm" variant="ghost" onClick={() => setWeek(thisMonday())}>{t('hist.thisWeek')}</Button>}
           </div>
         ) : (
-          <div className="row gap-1">
+          <div className="row wrap gap-1">
             <Input type="date" value={from} onChange={e => setFrom(e.target.value)} />
             <span className="muted">→</span>
             <Input type="date" value={to} onChange={e => setTo(e.target.value)} />

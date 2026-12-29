@@ -99,7 +99,11 @@ function Overview({ L, scope }: Props) {
     ? L('storeNote').replace('{s}', single.store)
     : L('consolidatedNote').replace('{n}', String(scope.restaurants.length))
   const periodLabel = L(range === 'all' ? 'all' : `r${range}`)
-  const revLabel = `${L('revenue')} · ${single ? single.store : L('groupTotal')} · ${periodLabel}`
+  // Bind each segment's internal spaces with a no-break space so the label only ever
+  // wraps at the " · " separators — never splitting "90 天" / "90 nap" and dropping the
+  // trailing unit onto a line of its own inside the narrow KPI card.
+  const bind = (s: string) => s.replace(/ /g, '\u00A0')
+  const revLabel = `${L('revenue')} · ${bind(single ? single.store : L('groupTotal'))} · ${bind(periodLabel)}`
 
   return (
     <>
@@ -115,7 +119,7 @@ function Overview({ L, scope }: Props) {
         <span className="grow" />
         <span className="muted small">{fmtShortDate(o.from)} – {fmtShortDate(o.to)}</span>
       </div>
-      <p className={`note ${single ? 'note-accent' : 'note-info'} row gap-1`} style={{ marginBottom: 12 }}>
+      <p className={`note ${single ? 'note-accent' : 'note-info'} gap-1`} style={{ marginBottom: 12 }}>
         <span className="dot" /><b>{scopeNote}</b>
       </p>
 

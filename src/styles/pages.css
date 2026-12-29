@@ -364,9 +364,11 @@
 .img-x { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; border-radius: 50%; border: 0; background: rgba(0, 0, 0, 0.55); color: #fff; display: grid; place-items: center; }
 .allergen-chip { border: 1px solid var(--border); background: var(--surface); color: var(--text-2); border-radius: 999px; padding: 6px 12px; font-size: 13px; }
 .allergen-chip.on { border-color: var(--bad); background: var(--bad-soft); color: var(--bad); font-weight: 650; }
-.save-bar { position: sticky; bottom: calc(var(--bottom-h) + env(safe-area-inset-bottom)); display: flex; gap: 8px; align-items: center; padding: 12px 0; background: linear-gradient(to top, var(--bg) 70%, transparent); z-index: 5; }
+.save-bar { position: sticky; bottom: calc(var(--bottom-h) + env(safe-area-inset-bottom)); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 0; background: linear-gradient(to top, var(--bg) 70%, transparent); z-index: 5; }
 @media (min-width: 960px) { .save-bar { bottom: 0; } }
-@media (max-width: 480px) { .save-bar .btn { padding-inline: 12px; } .save-bar .btn-lg { font-size: 15px; } }
+/* Long action labels (e.g. hu "Mentés és közzététel") can't fit three buttons on one
+   narrow line — drop the spacer so they pack left and wrap instead of widening the page. */
+@media (max-width: 480px) { .save-bar .btn { padding-inline: 12px; } .save-bar .btn-lg { font-size: 15px; } .save-bar > .grow { display: none; } }
 .swatches { display: flex; gap: 4px; }
 .swatches button { width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; }
 .swatches button.on { border-color: var(--text); }

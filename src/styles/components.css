@@ -73,6 +73,14 @@
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .stat-label { font-size: 13px; opacity: 0.85; }
+/* A Stat placed inline in a toolbar is a compact figure, not a container-query KPI
+   card. container-type:inline-size zeroes the card's intrinsic width (so its contents
+   size to the track in the .stats grid); inside a flex toolbar that collapses it to
+   its padding — the value clips and the label stacks one glyph per line. Opt out of
+   containment here so it sizes to its content, and pin the value font (cqi has no
+   container to resolve against once containment is off). */
+.toolbar > .stat { container-type: normal; flex: 0 1 auto; }
+.toolbar > .stat .stat-value { font-size: 1.125rem; }
 
 .note {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
@@ -153,11 +161,22 @@
 
 /* ---------- tables ---------- */
 .table-wrap { padding: 0; overflow-x: auto; }
+/* A data table can be wider than its card's grid/flex track on narrow screens. Without
+   this the card's min-content floor (the table's intrinsic width) pushes the card — and
+   the whole page — wider than the viewport. Making the card a horizontal scroll container
+   drops that floor (min-width:auto -> 0) so the table scrolls inside the card instead of
+   widening the page. Cards already using .table-wrap keep their padding:0; this covers the
+   ones that render a <table> directly (e.g. the analytics panels). */
+.card:has(> table.table) { overflow-x: auto; min-width: 0; }
 .table { width: 100%; font-size: 14px; }
 .table th { text-align: left; font-size: 12px; font-weight: 650; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.03em; padding: 10px 12px; border-bottom: 1px solid var(--border); background: var(--surface-2); white-space: nowrap; }
 .table td { padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
 .table tr:last-child td { border-bottom: 0; }
-.table .num { text-align: right; font-variant-numeric: tabular-nums; }
+/* numeric cells stay on one line so a currency/percent/unit suffix (e.g. "Ft", "%")
+   never wraps under the digits; tabular figures keep columns aligned. When space is
+   tight the name column (which wraps) or the table's own horizontal scroll absorbs it,
+   not a second line inside the number. */
+.table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .table.compact td, .table.compact th { padding: 6px 8px; }
 .table.clickable tbody tr { cursor: pointer; }
 .table.clickable tbody tr:hover { background: var(--surface-2); }
