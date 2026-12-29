@@ -10,6 +10,7 @@ import { useL, movementLabel } from './labels'
 import { issueText, severityText } from './dqText'
 import { AreaChart, Columns } from './Charts'
 import { ValuationGuardrailsPanel } from './ValuationGuardrailsPanel'
+import { PriceSurgeSection } from './PriceSurgeSection'
 import {
   DATE_PRESETS,
   type DatePreset,
@@ -57,7 +58,7 @@ export default function AnalyticsPage() {
       {scope.isPending ? <Skeleton rows={6} /> :
         tab === 'overview' ? <Overview L={L} scope={scope.data!} /> :
         tab === 'sales' ? <Sales L={L} scope={scope.data!} /> :
-        tab === 'purchasing' ? <Purchasing L={L} scope={scope.data!} /> :
+        tab === 'purchasing' ? <Purchasing L={L} lang={lang} scope={scope.data!} /> :
         <Inventory L={L} scope={scope.data!} />}
     </div>
   )
@@ -275,7 +276,7 @@ function Sales({ L, scope }: Props) {
 }
 
 // ---- 3. Purchasing & cost ------------------------------------------------------------------------
-function Purchasing({ L, scope }: Props) {
+function Purchasing({ L, lang, scope }: Props & { lang: Lang }) {
   const [range, setRange] = useState<DatePreset>('12m')
   const { from, to, days } = useRange(scope, range)
   const q = useQuery({ queryKey: ['an', 'purch', from, to, days], queryFn: () => an.getPurchasing({ from, to, days }), enabled: !!from })
@@ -287,13 +288,12 @@ function Purchasing({ L, scope }: Props) {
   return (
     <>
       <RangeBar L={L} range={range} setRange={setRange} from={p.from} to={p.to} />
-      <Card>
-        <b>{L('purchTrend')}</b>
-        <div className="an-chart">{trend.length ? <AreaChart points={trend} fmt={huf} /> : <Empty title={L('empty')} />}</div>
-        <p className="note note-info gap-1" style={{ marginTop: 8 }}><Info size={16} /><span className="small">{L('purchTrendNote')}</span></p>
-      </Card>
-
-      <div className="an-grid cols2" style={{ marginTop: 14 }}>
+      <div className="an-grid cols2">
+        <Card>
+          <b>{L('purchTrend')}</b>
+          <div className="an-chart">{trend.length ? <AreaChart points={trend} fmt={huf} /> : <Empty title={L('empty')} />}</div>
+          <p className="note note-info gap-1" style={{ marginTop: 8 }}><Info size={16} /><span className="small">{L('purchTrendNote')}</span></p>
+        </Card>
         <Card>
           <b>{L('suppliers')}</b>
           <table className="table" style={{ marginTop: 8 }}>
@@ -304,23 +304,15 @@ function Purchasing({ L, scope }: Props) {
             ))}</tbody>
           </table>
         </Card>
-        <Card>
-          <b>{L('priceAlerts')}</b>
-          {!p.alerts.length ? <Empty title={L('noAlerts')} /> : (
-            <table className="table" style={{ marginTop: 8 }}>
-              <thead><tr><th>{L('ingredient')}</th><th className="num">{L('lastPrice')}</th><th className="num">{L('chg')}</th><th className="num">{L('vs90')}</th></tr></thead>
-              <tbody>{p.alerts.map((a, i) => (
-                <tr key={a.ingredient_name + i}>
-                  <td><span className={`sev-${a.severity}`}>●</span> {a.ingredient_name} <span className="muted small">{a.unit_name}</span></td>
-                  <td className="num">{huf(a.last_price)}</td>
-                  <td className={`num ${(a.pct_change ?? 0) >= 20 ? 'text-bad' : (a.pct_change ?? 0) >= 10 ? 'text-warn' : 'muted'}`}>{a.pct_change != null ? `${a.pct_change}%` : '—'}</td>
-                  <td className={`num ${(a.pct_vs_avg90 ?? 0) >= 20 ? 'text-bad' : 'muted'}`}>{a.pct_vs_avg90 != null ? `${a.pct_vs_avg90}%` : '—'}</td>
-                </tr>
-              ))}</tbody>
-            </table>
-          )}
-        </Card>
       </div>
+
+      <PriceSurgeSection
+        L={L}
+        lang={lang}
+        alerts={p.alerts ?? []}
+        outliers={p.outliers ?? []}
+        meta={p.alert_meta}
+      />
     </>
   )
 }

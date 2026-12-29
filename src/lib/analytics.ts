@@ -59,14 +59,59 @@ export interface TopItem { item: string; qty: number; gross: number; lines: numb
 export interface HourPoint { hour: number; receipts: number; gross: number }
 
 export interface PriceAlert {
-  ingredient_name: string; unit_name: string | null; last_price: number; prev_price: number | null
-  pct_change: number | null; avg90: number | null; pct_vs_avg90: number | null; last_at: string; severity: 'P1' | 'P2'
+  ingredient_name: string
+  std_unit: string
+  baseline_price: number
+  last_price: number
+  pct_change: number | null
+  est_cost_impact: number
+  spend90: number
+  qty90: number
+  last_at: string
+  prior_days: number
+  last_supplier: string | null
+  baseline_supplier: string | null
+  supplier_changed: boolean
+  severity: 'P1' | 'P2'
+}
+export interface PriceOutlier {
+  doc_id: number
+  ingredient_name: string
+  std_unit: string
+  raw_unit_name: string
+  purchase_date: string
+  warehouse_id: number | null
+  warehouse_name: string | null
+  supplier_name: string | null
+  qty: number
+  norm_qty: number
+  unit_price_net: number
+  norm_price: number
+  median_price: number
+  ratio: number | null
+  line_total_net: number
+}
+export interface PriceAlertMeta {
+  anchor_date: string | null
+  recency_days: number
+  baseline_days: number
+  spend_window_days: number
+  min_spend_ft: number
+  min_pct_change: number
+  outlier_factor: number
+  alert_count: number
+  same_supplier_count: number
+  supplier_switch_count: number
+  outlier_count: number
 }
 export interface SupplierRow { supplier_name: string; net: number; docs: number }
 export interface Purchasing {
-  from: string; to: string
+  from: string; to: string; anchor_date?: string | null
   trend: { business_month: string; net: number; docs: number }[]
-  suppliers: SupplierRow[]; alerts: PriceAlert[]
+  suppliers: SupplierRow[]
+  alerts: PriceAlert[]
+  outliers?: PriceOutlier[]
+  alert_meta?: PriceAlertMeta
 }
 
 export interface WarehouseVal { warehouse_id: number; warehouse_name: string | null; value: number; lines: number; negative_lines: number }
