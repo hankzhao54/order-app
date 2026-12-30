@@ -567,6 +567,7 @@ export interface StaffRiskDetails {
   from: string
   to: string
   net: boolean
+  amount_basis?: 'gross'
   kind: StaffRiskDetailKind
   min_discount_ft: number
   total: number

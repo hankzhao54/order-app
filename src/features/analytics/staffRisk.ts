@@ -188,6 +188,11 @@ export interface ReconciliationSummary {
   individualRevenue: number
   sharedReceipts: number
   sharedRevenue: number
+  regularDiscount: number
+  regularTip: number
+  staffAttributedInternalWaived: number
+  otherInternalCount: number
+  otherInternalWaived: number
   internalReceipts: number
   internalRevenue: number
   internalDiscount: number
@@ -203,6 +208,9 @@ export function computeReconciliation(
   let individualRevenue = 0
   let sharedReceipts = 0
   let sharedRevenue = 0
+  let regularDiscount = 0
+  let regularTip = 0
+  let staffAttributedInternalWaived = 0
   for (const r of staffRows) {
     if (r.is_shared_account) {
       sharedReceipts += r.receipts
@@ -211,20 +219,34 @@ export function computeReconciliation(
       individualReceipts += r.receipts
       individualRevenue += r.revenue
     }
+    regularDiscount += r.discount_amount
+    regularTip += r.tip_amount
+    staffAttributedInternalWaived += r.comp_amount + r.points_amount + r.staff_meal_amount
   }
   let internalReceipts = 0
   let internalRevenue = 0
   let internalDiscount = 0
+  let otherInternalCount = 0
+  let otherInternalWaived = 0
   for (const b of internalBuckets) {
     internalReceipts += b.receipts
     internalRevenue += b.revenue
     internalDiscount += b.discount_amount
+    if (b.category === 'waste_selejt' || b.category === 'personal_tab') {
+      otherInternalCount += b.receipts
+      otherInternalWaived += b.discount_amount
+    }
   }
   return {
     individualReceipts,
     individualRevenue,
     sharedReceipts,
     sharedRevenue,
+    regularDiscount,
+    regularTip,
+    staffAttributedInternalWaived,
+    otherInternalCount,
+    otherInternalWaived,
     internalReceipts,
     internalRevenue,
     internalDiscount,

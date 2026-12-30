@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, Clock, Info, ShieldAlert } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, Clock, Info, MoveHorizontal, ShieldAlert } from 'lucide-react'
 import type { Lang } from '@/lib/i18n'
 import { fmtDate, fmtPct, huf, num } from '@/lib/format'
 import * as an from '@/lib/analytics'
@@ -48,6 +48,8 @@ export function StaffRiskSalesSection({
   const [detailKind, setDetailKind] = useState<an.StaffRiskDetailKind>('all')
   const [detailLimit, setDetailLimit] = useState<number>(DETAILS_PAGE_SIZE)
   const [hourlyMetric, setHourlyMetric] = useState<'storno' | 'discount'>('storno')
+  const [tableOverflow, setTableOverflow] = useState<boolean>(false)
+  const tableScrollRef = useRef<HTMLDivElement | null>(null)
 
   const multiStore = scope.is_admin || scope.restaurants.length > 1
   const showStoreCol = multiStore && restaurantId == null
@@ -86,6 +88,10 @@ export function StaffRiskSalesSection({
   })
 
   const data = summaryQ.data
+  const hasIndividualStaff = (data?.meta.individual_staff_count ?? 0) > 0
+  const sectionTitle = hasIndividualStaff ? L('srTitleWithStaff') : L('srTitle')
+  const rankingTitle = hasIndividualStaff ? L('srRankingTitleWithStaff') : L('srRankingTitle')
+
   const sortedRows = useMemo(
     () => sortStaffRows(data?.staff_rows ?? [], sortKey, sortDir),
     [data?.staff_rows, sortKey, sortDir],
@@ -99,8 +105,20 @@ export function StaffRiskSalesSection({
     [data?.staff_rows, data?.internal_buckets],
   )
 
+  useEffect(() => {
+    const el = tableScrollRef.current
+    if (!el) return
+    const check = () => setTableOverflow(el.scrollWidth - el.clientWidth > 4)
+    check()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(check)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [sortedRows, showStoreCol, lang])
+
   const sep = lang === 'zh' ? '：' : ': '
   const freshnessDate = data?.latest_complete_date ?? scope.latest_complete_date ?? scope.max_date
+  const taxBasisLabel = net ? L('srBasisNet') : L('srBasisGross')
 
   const toggleSort = (k: StaffSortKey) => {
     if (sortKey === k) {
@@ -138,13 +156,43 @@ export function StaffRiskSalesSection({
     )
   }
 
-  const renderRate = (val: number | null, lowSample: boolean, decimals = 2) => {
-    if (val == null) return <span className="muted">—</span>
+  const DualSortTh = ({
+    primaryKey,
+    primaryLabel,
+    rateKey,
+    rateLabel,
+  }: {
+    primaryKey: StaffSortKey
+    primaryLabel: string
+    rateKey: StaffSortKey
+    rateLabel: string
+  }) => {
+    const pActive = sortKey === primaryKey
+    const rActive = sortKey === rateKey
     return (
-      <span className="sr-rate-cell">
-        <span className="sr-nowrap">{fmtPct(val, decimals, lang)}</span>
-        {lowSample && <Badge tone="warn" className="sr-sample-badge">{L('srLowSample')}</Badge>}
-      </span>
+      <th scope="col" className="num">
+        <div className="sr-dual-th">
+          <button
+            type="button"
+            className={`sr-sort-btn${pActive ? ' is-active' : ''}`}
+            onClick={() => toggleSort(primaryKey)}
+            aria-pressed={pActive}
+          >
+            <span>{primaryLabel}</span>
+            {pActive && (sortDir === 'desc' ? <ArrowDown size={11} aria-hidden /> : <ArrowUp size={11} aria-hidden />)}
+          </button>
+          <span className="muted">/</span>
+          <button
+            type="button"
+            className={`sr-sort-btn sr-sort-sub${rActive ? ' is-active' : ''}`}
+            onClick={() => toggleSort(rateKey)}
+            aria-pressed={rActive}
+          >
+            <span>{rateLabel}</span>
+            {rActive && (sortDir === 'desc' ? <ArrowDown size={11} aria-hidden /> : <ArrowUp size={11} aria-hidden />)}
+          </button>
+        </div>
+      </th>
     )
   }
 
@@ -157,19 +205,15 @@ export function StaffRiskSalesSection({
   const compBucket = bucketByCat.get('comp_repi')
   const pointsBucket = bucketByCat.get('points_pont')
   const staffMealBucket = bucketByCat.get('staff_meal')
-  const otherInternalCount =
-    (bucketByCat.get('waste_selejt')?.receipts ?? 0) + (bucketByCat.get('personal_tab')?.receipts ?? 0)
-  const otherInternalDisc =
-    (bucketByCat.get('waste_selejt')?.discount_amount ?? 0) + (bucketByCat.get('personal_tab')?.discount_amount ?? 0)
 
   return (
-    <section className="sr-section" aria-label={L('srTitle')}>
+    <section className="sr-section" aria-label={sectionTitle}>
       {/* 1. Module Header, Disclaimers & KPI Summary */}
       <Card>
         <div className="sr-head">
           <div className="sr-title-block">
             <div className="sr-title-row">
-              <b>{L('srTitle')}</b>
+              <b>{sectionTitle}</b>
               {freshnessDate && (
                 <Badge tone="neutral" className="sr-fresh-badge">
                   <Clock size={12} aria-hidden />
@@ -218,19 +262,19 @@ export function StaffRiskSalesSection({
               </p>
             )}
 
-            {/* 4 executive review KPIs */}
+            {/* 4 executive review KPIs (explicit tax basis on every monetary KPI) */}
             <div className="stats sr-stats">
               <Stat
-                tone={data.totals.regular_storno_events > 0 ? 'warn' : 'neutral'}
+                tone={data.totals.storno_events > 0 ? 'warn' : 'neutral'}
                 value={
                   <span className="sr-nowrap">
                     {data.totals.storno_rate != null ? fmtPct(data.totals.storno_rate, 2, lang) : '—'}
                     {' · '}
-                    {num(data.totals.regular_storno_events, 0, lang)}
+                    {num(data.totals.storno_events, 0, lang)}
                   </span>
                 }
                 label={
-                  `${L('srKpiStorno')} · ${huf(data.totals.storno_amount, lang)}`
+                  `${L('srKpiStorno')} · ${huf(data.totals.storno_amount, lang)} (${taxBasisLabel})`
                   + (data.totals.storno_unpaired > 0
                     ? ` · ${L('srUnpairedCount').replace('{n}', num(data.totals.storno_unpaired, 0, lang))}`
                     : '')
@@ -296,9 +340,7 @@ export function StaffRiskSalesSection({
             </div>
 
             <p className="muted small sr-footnotes">
-              {L('srStornoPairFootnote')
-                .replace('{p}', num(data.totals.storno_pairs, 0, lang))
-                .replace('{r}', num(data.meta.overview_storno_raw_rows, 0, lang))}
+              {L('stornoFormulaNote')}
               {' · '}
               {L('srDiscountBasisFootnote').replace('{t}', huf(minDiscount, lang))}
             </p>
@@ -306,12 +348,12 @@ export function StaffRiskSalesSection({
         )}
       </Card>
 
-      {/* 2. Staff & Shared POS Account Ranking */}
+      {/* 2. POS Account / Staff Ranking */}
       {data && data.totals.receipts > 0 && (
         <Card>
           <div className="sr-card-head">
             <div>
-              <b>{L('srRankingTitle')}</b>
+              <b>{rankingTitle}</b>
               <p className="muted small sr-sub">
                 {L('srRankingSub').replace('{m}', String(data.meta.min_sample_receipts))}
               </p>
@@ -337,130 +379,202 @@ export function StaffRiskSalesSection({
             </div>
           </div>
 
-          {/* Desktop / tablet table (scrolls inside card only; sticky first column) */}
-          <div className="sr-table-scroll sr-desktop-only" role="region" aria-label={L('srRankingTitle')}>
-            <table className="table sr-table">
+          {tableOverflow && (
+            <div className="sr-scroll-hint sr-desktop-only muted small" aria-live="polite">
+              <MoveHorizontal size={13} aria-hidden />
+              <span>{L('srScrollMoreHint')}</span>
+            </div>
+          )}
+
+          {/* Desktop / tablet compact 9-column table: fits cleanly in 1280-1440px, scrolls inside card when narrower */}
+          <div
+            ref={tableScrollRef}
+            className={`sr-table-scroll sr-desktop-only${tableOverflow ? ' has-overflow' : ''}`}
+            role="region"
+            aria-label={rankingTitle}
+          >
+            <table className="table sr-table sr-table-compact">
               <thead>
                 <tr>
-                  <th scope="col" className="sr-sticky">{L('srColStaff')}</th>
+                  <th scope="col" className="sr-sticky">{hasIndividualStaff ? L('srColStaff') : L('srColPosAccount')}</th>
                   {showStoreCol && <th scope="col">{L('store')}</th>}
                   <SortTh k="receipts" label={L('srColReceipts')} />
                   <SortTh k="revenue" label={net ? L('srColNetRev') : L('srColGrossRev')} />
                   <SortTh k="avg_per_guest" label={L('srColAvgGuest')} />
-                  <SortTh k="storno_count" label={L('srColStorno')} />
-                  <SortTh k="storno_rate" label={L('srColStornoRate')} />
-                  <SortTh k="discount_amount" label={L('srColDisc')} />
-                  <SortTh k="discount_rate" label={L('srColDiscRate')} />
+                  <DualSortTh
+                    primaryKey="storno_count"
+                    primaryLabel={L('srColStornoShort')}
+                    rateKey="storno_rate"
+                    rateLabel="%"
+                  />
+                  <DualSortTh
+                    primaryKey="discount_amount"
+                    primaryLabel={L('srColDiscShort')}
+                    rateKey="discount_rate"
+                    rateLabel="%"
+                  />
                   <SortTh k="comp_amount" label={L('srColInternalWaived')} />
-                  <SortTh k="tip_amount" label={L('srColTip')} />
-                  <SortTh k="tip_rate" label={L('srColTipRate')} />
+                  <DualSortTh
+                    primaryKey="tip_amount"
+                    primaryLabel={L('srColTip')}
+                    rateKey="tip_rate"
+                    rateLabel="%"
+                  />
                 </tr>
               </thead>
               <tbody>
-                {sortedRows.map(r => (
-                  <tr key={`${r.restaurant_id}:${r.staff_name}`} className={r.is_shared_account ? 'sr-row-shared' : undefined}>
-                    <td className="sr-sticky sr-staff-cell">
-                      <span className="sr-staff-name">{r.staff_name || L('srUnnamedAccount')}</span>
-                      <div className="sr-badges">
-                        {r.is_shared_account && <Badge tone="info">{L('srSharedBadge')}</Badge>}
-                        {r.low_sample && <Badge tone="warn">{L('srLowSample')}</Badge>}
-                      </div>
-                    </td>
-                    {showStoreCol && <td className="sr-nowrap">{r.restaurant_name}</td>}
-                    <td className="num sr-nowrap">{num(r.receipts, 0, lang)}</td>
-                    <td className="num sr-nowrap"><b>{huf(r.revenue, lang)}</b></td>
-                    <td className="num sr-nowrap">
-                      {r.avg_per_guest != null ? huf(r.avg_per_guest, lang) : '—'}
-                    </td>
-                    <td className="num sr-nowrap">
-                      {r.storno_count > 0 ? (
-                        <span>
-                          <b>{num(r.storno_count, 0, lang)}</b>
-                          <span className="muted small"> · {huf(r.storno_amount, lang)}</span>
-                        </span>
-                      ) : <span className="muted">0</span>}
-                    </td>
-                    <td className="num">{renderRate(r.storno_rate, r.low_sample)}</td>
-                    <td className="num sr-nowrap">
-                      {r.discount_amount > 0 ? huf(r.discount_amount, lang) : <span className="muted">0 Ft</span>}
-                    </td>
-                    <td className="num">{renderRate(r.discount_rate, r.low_sample)}</td>
-                    <td className="num sr-nowrap">
-                      {r.comp_count + r.points_count + r.staff_meal_count > 0 ? (
-                        <div className="sr-internal-mini">
-                          {r.comp_count > 0 && (
-                            <span>{L('srCatCompShort')} {num(r.comp_count, 0, lang)} · {huf(r.comp_amount, lang)}</span>
-                          )}
-                          {r.points_count > 0 && (
-                            <span>{L('srCatPointsShort')} {num(r.points_count, 0, lang)} · {huf(r.points_amount, lang)}</span>
-                          )}
-                          {r.staff_meal_count > 0 && (
-                            <span>{L('srCatStaffMealShort')} {num(r.staff_meal_count, 0, lang)} · {huf(r.staff_meal_amount, lang)}</span>
-                          )}
+                {sortedRows.map(r => {
+                  const rowInternalWaived = r.comp_amount + r.points_amount + r.staff_meal_amount
+                  return (
+                    <tr key={`${r.restaurant_id}:${r.staff_name}`} className={r.is_shared_account ? 'sr-row-shared' : undefined}>
+                      <td className="sr-sticky sr-staff-cell">
+                        <span className="sr-staff-name">{r.staff_name || L('srUnnamedAccount')}</span>
+                        <div className="sr-badges">
+                          {r.is_shared_account && <Badge tone="info">{L('srSharedBadge')}</Badge>}
+                          {r.low_sample && <Badge tone="warn">{L('srLowSample')}</Badge>}
                         </div>
-                      ) : <span className="muted">—</span>}
-                    </td>
-                    <td className="num sr-nowrap">
-                      {r.tip_amount > 0 ? huf(r.tip_amount, lang) : <span className="muted">0 Ft</span>}
-                    </td>
-                    <td className="num">{renderRate(r.tip_rate, r.low_sample)}</td>
-                  </tr>
-                ))}
+                      </td>
+                      {showStoreCol && <td className="sr-nowrap">{r.restaurant_name}</td>}
+                      <td className="num sr-nowrap">{num(r.receipts, 0, lang)}</td>
+                      <td className="num sr-nowrap"><b>{huf(r.revenue, lang)}</b></td>
+                      <td className="num sr-nowrap">
+                        {r.avg_per_guest != null ? huf(r.avg_per_guest, lang) : '—'}
+                      </td>
+                      <td className="num sr-nowrap">
+                        <div className="sr-stack-cell">
+                          {r.storno_count > 0 ? (
+                            <span>
+                              <b>{num(r.storno_count, 0, lang)}</b>
+                              <span className="muted small"> · {huf(r.storno_amount, lang)}</span>
+                            </span>
+                          ) : <span className="muted">0</span>}
+                          <span className="sr-stack-sub">
+                            {r.storno_rate != null ? fmtPct(r.storno_rate, 2, lang) : '—'}
+                            {r.low_sample && <Badge tone="warn" className="sr-sample-badge">{L('srLowSample')}</Badge>}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="num sr-nowrap">
+                        <div className="sr-stack-cell">
+                          {r.discount_amount > 0 ? <b>{huf(r.discount_amount, lang)}</b> : <span className="muted">0 Ft</span>}
+                          <span className="sr-stack-sub">
+                            {r.discount_rate != null ? fmtPct(r.discount_rate, 2, lang) : '—'}
+                            {r.low_sample && <Badge tone="warn" className="sr-sample-badge">{L('srLowSample')}</Badge>}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="num sr-nowrap">
+                        {rowInternalWaived > 0 ? (
+                          <div className="sr-internal-mini">
+                            <b>{huf(rowInternalWaived, lang)}</b>
+                            <span className="muted small">
+                              {[
+                                r.comp_count > 0 ? `${L('srCatCompShort')} ${num(r.comp_count, 0, lang)}` : '',
+                                r.points_count > 0 ? `${L('srCatPointsShort')} ${num(r.points_count, 0, lang)}` : '',
+                                r.staff_meal_count > 0 ? `${L('srCatStaffMealShort')} ${num(r.staff_meal_count, 0, lang)}` : '',
+                              ].filter(Boolean).join(' · ')}
+                            </span>
+                          </div>
+                        ) : <span className="muted">0 Ft</span>}
+                      </td>
+                      <td className="num sr-nowrap">
+                        <div className="sr-stack-cell">
+                          {r.tip_amount > 0 ? huf(r.tip_amount, lang) : <span className="muted">0 Ft</span>}
+                          <span className="sr-stack-sub">
+                            {r.tip_rate != null ? fmtPct(r.tip_rate, 2, lang) : '—'}
+                          </span>
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
 
-                {/* Dedicated reconciliation rows so Staff + Shared + Internal = Overview Total */}
+                {/* Internal house-tab reconciliation row: every additive column strictly sums with rows above */}
                 <tr className="sr-row-reconcile">
-                  <td className="sr-sticky">
+                  <td className="sr-sticky sr-staff-cell">
                     <b>{L('srInternalRowTitle')}</b>
-                    <div className="muted small">{L('srInternalRowHint')}</div>
+                    <div className="muted small sr-sticky-sub">{L('srInternalRowShortHint')}</div>
                   </td>
                   {showStoreCol && <td className="muted small">{L('allStores')}</td>}
                   <td className="num sr-nowrap">{num(reconcile.internalReceipts, 0, lang)}</td>
                   <td className="num sr-nowrap"><b>{huf(reconcile.internalRevenue, lang)}</b></td>
                   <td className="num muted">—</td>
                   <td className="num sr-nowrap">
-                    {data.totals.internal_storno_events > 0 ? num(data.totals.internal_storno_events, 0, lang) : <span className="muted">0</span>}
+                    {data.totals.internal_storno_events > 0
+                      ? <b>{num(data.totals.internal_storno_events, 0, lang)}</b>
+                      : <span className="muted">0</span>}
                   </td>
-                  <td className="num muted">—</td>
-                  <td className="num sr-nowrap">{huf(reconcile.internalDiscount, lang)}</td>
-                  <td className="num muted">—</td>
-                  <td className="num sr-nowrap muted small">
-                    {otherInternalCount > 0 ? `${L('srOtherInternalShort')} ${num(otherInternalCount, 0, lang)} · ${huf(otherInternalDisc, lang)}` : '—'}
+                  <td className="num muted" title={L('srInternalDiscColNote')}>—</td>
+                  <td className="num sr-nowrap">
+                    <div className="sr-internal-mini">
+                      <b>{huf(reconcile.otherInternalWaived, lang)}</b>
+                      <span className="muted small">
+                        {L('srOtherInternalShort')} {num(reconcile.otherInternalCount, 0, lang)}
+                      </span>
+                    </div>
                   </td>
-                  <td className="num muted">—</td>
                   <td className="num muted">—</td>
                 </tr>
 
+                {/* Grand total row: every additive column = exact sum of rows above; non-additive ratios marked */}
                 <tr className="sr-row-total">
-                  <td className="sr-sticky">
+                  <td className="sr-sticky sr-staff-cell">
                     <b>{L('srGrandTotalRow')}</b>
-                    <div className="muted small">{L('srGrandTotalHint')}</div>
+                    <div className="muted small sr-sticky-sub">{L('srGrandTotalShortHint')}</div>
                   </td>
                   {showStoreCol && <td />}
                   <td className="num sr-nowrap"><b>{num(data.totals.receipts, 0, lang)}</b></td>
                   <td className="num sr-nowrap"><b>{huf(data.totals.revenue, lang)}</b></td>
                   <td className="num sr-nowrap">
-                    {data.totals.avg_per_guest != null ? huf(data.totals.avg_per_guest, lang) : '—'}
+                    <div className="sr-stack-cell">
+                      <b>{data.totals.avg_per_guest != null ? huf(data.totals.avg_per_guest, lang) : '—'}</b>
+                      <span className="sr-stack-sub">{L('srNonAddRegOnly')}</span>
+                    </div>
                   </td>
                   <td className="num sr-nowrap">
-                    <b>{num(data.totals.regular_storno_events, 0, lang)}</b>
-                    <span className="muted small"> · {huf(data.totals.storno_amount, lang)}</span>
+                    <div className="sr-stack-cell">
+                      <span>
+                        <b>{num(data.totals.storno_events, 0, lang)}</b>
+                        <span className="muted small"> · {huf(data.totals.storno_amount, lang)}</span>
+                      </span>
+                      <span className="sr-stack-sub">
+                        <b>{data.totals.storno_rate != null ? fmtPct(data.totals.storno_rate, 2, lang) : '—'}</b>
+                        {' · '}{L('srNonAddAllRc')}
+                      </span>
+                    </div>
                   </td>
                   <td className="num sr-nowrap">
-                    {data.totals.storno_rate != null ? <b>{fmtPct(data.totals.storno_rate, 2, lang)}</b> : '—'}
+                    <div className="sr-stack-cell">
+                      <b>{huf(data.totals.discount_amount, lang)}</b>
+                      <span className="sr-stack-sub">
+                        <b>{data.totals.discount_rate != null ? fmtPct(data.totals.discount_rate, 2, lang) : '—'}</b>
+                        {' · '}{L('srNonAddRegOnly')}
+                      </span>
+                    </div>
                   </td>
-                  <td className="num sr-nowrap"><b>{huf(data.totals.discount_amount, lang)}</b></td>
                   <td className="num sr-nowrap">
-                    {data.totals.discount_rate != null ? <b>{fmtPct(data.totals.discount_rate, 2, lang)}</b> : '—'}
+                    <div className="sr-stack-cell">
+                      <b>{huf(reconcile.internalDiscount, lang)}</b>
+                      <span className="sr-stack-sub">{L('srBasisGross')}</span>
+                    </div>
                   </td>
-                  <td className="num sr-nowrap"><b>{huf(reconcile.internalDiscount, lang)}</b></td>
-                  <td className="num sr-nowrap"><b>{huf(data.totals.tip_amount, lang)}</b></td>
                   <td className="num sr-nowrap">
-                    {data.totals.tip_rate != null ? <b>{fmtPct(data.totals.tip_rate, 2, lang)}</b> : '—'}
+                    <div className="sr-stack-cell">
+                      <b>{huf(data.totals.tip_amount, lang)}</b>
+                      <span className="sr-stack-sub">
+                        <b>{data.totals.tip_rate != null ? fmtPct(data.totals.tip_rate, 2, lang) : '—'}</b>
+                        {' · '}{L('srNonAddRegOnly')}
+                      </span>
+                    </div>
                   </td>
                 </tr>
               </tbody>
             </table>
           </div>
+
+          <p className="muted small sr-footnotes sr-desktop-only">
+            {L('srReconcileColNote').replace('{basis}', taxBasisLabel)}
+          </p>
 
           {/* Mobile card layout (<= 640px): zero page-level horizontal scroll, no wrapped currency */}
           <div className="sr-mobile-cards sr-mobile-only">
@@ -603,39 +717,53 @@ export function StaffRiskSalesSection({
             {data.hourly.map(h => {
               const rate = hourlyMetric === 'storno' ? (h.storno_rate ?? 0) : (h.discount_rate ?? 0)
               const maxRate = hourlyMetric === 'storno' ? hourlyDiag.maxStornoRate : hourlyDiag.maxDiscountRate
-              const rateW = Math.min(100, (rate / maxRate) * 100)
+              const rateW = h.low_sample ? 0 : Math.min(100, (rate / maxRate) * 100)
               const volW = Math.min(100, (h.receipts / hourlyDiag.maxReceipts) * 100)
               const isLate = h.hour >= 21 || h.hour < 4
+              const eventCount = hourlyMetric === 'storno' ? h.storno_count : h.discount_count
+              const eventAmt = hourlyMetric === 'storno' ? h.storno_amount : h.discount_amount
               return (
-                <div key={h.hour} className={`sr-hr-row${isLate ? ' is-late' : ''}`}>
+                <div key={h.hour} className={`sr-hr-row${isLate ? ' is-late' : ''}${h.low_sample ? ' is-low-sample-row' : ''}`}>
                   <div className="sr-hr-label">
                     <span className="sr-hr-time">{formatHourLabel(h.hour)}</span>
                     <span className="muted small sr-nowrap">{num(h.receipts, 0, lang)} {L('srUnitRc')}</span>
                   </div>
                   <div className="sr-hr-bars">
-                    <div className="sr-hr-track sr-hr-track-rate" title={hourlyMetric === 'storno' ? L('srColStornoRate') : L('srColDiscRate')}>
-                      <div
-                        className={`sr-hr-fill ${hourlyMetric === 'storno' ? 'is-storno' : 'is-disc'}${h.low_sample ? ' is-low-sample' : ''}`}
-                        style={{ width: `${rateW}%` }}
-                      />
-                    </div>
+                    {h.low_sample ? (
+                      <div className="sr-hr-low-placeholder">
+                        <Badge tone="warn" className="sr-sample-badge">{L('srLowSample')}</Badge>
+                        <span className="muted small">{L('srHourlyLowNoBar')}</span>
+                      </div>
+                    ) : (
+                      <div className="sr-hr-track sr-hr-track-rate" title={hourlyMetric === 'storno' ? L('srColStornoRate') : L('srColDiscRate')}>
+                        <div
+                          className={`sr-hr-fill ${hourlyMetric === 'storno' ? 'is-storno' : 'is-disc'}`}
+                          style={{ width: `${rateW}%` }}
+                        />
+                      </div>
+                    )}
                     <div className="sr-hr-track sr-hr-track-vol" title={L('srColReceipts')}>
                       <div className="sr-hr-fill is-vol" style={{ width: `${volW}%` }} />
                     </div>
                   </div>
                   <div className="sr-hr-vals">
-                    <span className="sr-nowrap">
-                      <b>
-                        {hourlyMetric === 'storno'
-                          ? (h.storno_rate != null ? fmtPct(h.storno_rate, 2, lang) : '—')
-                          : (h.discount_rate != null ? fmtPct(h.discount_rate, 1, lang) : '—')}
-                      </b>
-                      {h.low_sample && <span className="sr-low-star" title={L('srLowSample')}>*</span>}
-                    </span>
+                    {h.low_sample ? (
+                      <span className="sr-nowrap">
+                        <b>{L('srHourlyLowCount').replace('{n}', num(eventCount, 0, lang))}</b>
+                      </span>
+                    ) : (
+                      <span className="sr-nowrap">
+                        <b>
+                          {hourlyMetric === 'storno'
+                            ? (h.storno_rate != null ? fmtPct(h.storno_rate, 2, lang) : '—')
+                            : (h.discount_rate != null ? fmtPct(h.discount_rate, 1, lang) : '—')}
+                        </b>
+                      </span>
+                    )}
                     <span className="muted small sr-nowrap">
-                      {hourlyMetric === 'storno'
-                        ? `${num(h.storno_count, 0, lang)} · ${huf(h.storno_amount, lang)}`
-                        : `${num(h.discount_count, 0, lang)} · ${huf(h.discount_amount, lang)}`}
+                      {h.low_sample
+                        ? huf(eventAmt, lang)
+                        : `${num(eventCount, 0, lang)} · ${huf(eventAmt, lang)}`}
                     </span>
                   </div>
                 </div>
@@ -646,7 +774,7 @@ export function StaffRiskSalesSection({
         </Card>
       )}
 
-      {/* 4. Expandable Storno & Large Discount Details (backend-paginated) */}
+      {/* 4. Expandable Storno & Large Discount Details (backend-paginated, unified gross basis) */}
       {data && data.totals.receipts > 0 && (
         <Card>
           <div className="sr-card-head">
@@ -709,6 +837,8 @@ export function StaffRiskSalesSection({
                     {L('srShowingCount')
                       .replace('{s}', num(detailsQ.data.rows.length, 0, lang))
                       .replace('{t}', num(detailsQ.data.total, 0, lang))}
+                    {' · '}
+                    {L('srDetailsGrossNote')}
                   </p>
 
                   {/* Desktop table */}
@@ -721,8 +851,8 @@ export function StaffRiskSalesSection({
                           {showStoreCol && <th scope="col">{L('store')}</th>}
                           <th scope="col">{L('srDetColTable')}</th>
                           <th scope="col">{L('srDetColStaff')}</th>
-                          <th scope="col" className="num">{L('srDetColOrig')}</th>
-                          <th scope="col" className="num">{L('srDetColEventAmt')}</th>
+                          <th scope="col" className="num">{L('srDetColOrigGross')}</th>
+                          <th scope="col" className="num">{L('srDetColEventAmtGross')}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -779,7 +909,7 @@ export function StaffRiskSalesSection({
                     </table>
                   </div>
 
-                  {/* Mobile cards */}
+                  {/* Mobile cards (explicit gross basis on both amounts) */}
                   <div className="sr-mobile-cards sr-mobile-only">
                     {detailsQ.data.rows.map((row, idx) => (
                       <div key={`${row.event_type}:${row.restaurant_id}:${row.receipt_id}:${idx}`} className="sr-card-item">
@@ -796,7 +926,10 @@ export function StaffRiskSalesSection({
                             )}
                             {showStoreCol && <span className="chip-loc">{row.restaurant_name}</span>}
                           </div>
-                          <b className="sr-nowrap">{huf(row.event_amount, lang)}</b>
+                          <div className="sr-card-amt-col">
+                            <b className="sr-nowrap">{huf(row.event_amount, lang)}</b>
+                            <span className="muted small sr-nowrap">{L('srBasisGross')}</span>
+                          </div>
                         </div>
                         <div className="sr-det-meta small">
                           <span className="sr-nowrap">{formatBudapestDateTime(row.event_at, lang)}</span>
@@ -807,7 +940,7 @@ export function StaffRiskSalesSection({
                           </span>
                         </div>
                         <div className="sr-det-meta small muted">
-                          <span className="sr-nowrap">{L('srDetColOrig')}{sep}{huf(row.original_amount, lang)}</span>
+                          <span className="sr-nowrap">{L('srDetColOrigGross')}{sep}{huf(row.original_amount, lang)}</span>
                           {row.discount_pct != null && (
                             <span className="sr-nowrap">· {fmtPct(row.discount_pct, 1, lang)}</span>
                           )}

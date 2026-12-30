@@ -141,20 +141,32 @@ begin
     (3, 99100306, 9910001, '2020-02-10 22:44:00', '2020-01-15 18:00:00',  1000,  6000,   0,    0, 'OWN',  '101Bistro', null, 'Kassza 1', 'Kassza 1', 'OwnerTab',  false, '{"szemelyzet":"1","afa1_0_27":"1000"}'::jsonb);
 
   -- ==============================================================================================
-  -- T1 + T2 + T3: Verify summary math on synthetic fixture (Bruttó, min_discount=5000, min_sample=3)
+  -- T1 + T2 + T3: Verify summary math + unified mv_sales_daily / overview storno counting
   -- ==============================================================================================
+  refresh materialized view analytics.mv_sales_daily;
+
   v_res := analytics.staff_risk_summary(
     p_from => '2020-02-10', p_to => '2020-02-10', p_net => false,
     p_restaurant_id => 3, p_min_discount => 5000, p_min_sample => 3
   );
 
   -- Storno pairing: 2 paired (8k + zero-total 4k) + 1 unpaired (3k) = 3 events (NOT 5 raw rows!)
+  -- Unified storno_rate = 3 / (11 valid incl. internal + 3 storno) * 100 = 21.43%
   if (v_res->'totals'->>'storno_pairs')::int <> 2
      or (v_res->'totals'->>'storno_unpaired')::int <> 1
      or (v_res->'totals'->>'storno_events')::int <> 3
      or (v_res->'totals'->>'storno_amount')::numeric <> 11000
+     or (v_res->'totals'->>'storno_rate')::numeric <> 21.43
      or (v_res->'meta'->>'overview_storno_raw_rows')::int <> 5 then
     raise exception 'T1 FAIL: storno totals mismatch: totals=% meta=%', v_res->'totals', v_res->'meta';
+  end if;
+
+  -- Verify analytics.overview() matches the EXACT same paired + unpaired storno count (3) & rate (21.43%)
+  v_ov := analytics.overview(p_from => '2020-02-10', p_to => '2020-02-10', p_net => false);
+  if (v_ov->'kpis'->>'receipts')::int <> 11
+     or (v_ov->'kpis'->>'storno_rate')::numeric <> (v_res->'totals'->>'storno_rate')::numeric
+     or (v_ov->'stores'->0->>'storno')::int <> 3 then
+    raise exception 'T1 FAIL: overview unified storno mismatch: ov=% sr=%', v_ov->'kpis', v_res->'totals';
   end if;
 
   -- Regular vs Internal reconciliation:
@@ -266,20 +278,33 @@ begin
     raise exception 'T3/Details FAIL: page 1 mismatch: %', v_det;
   end if;
 
-  -- Verify storno detail shows storno_staff='Kassza 1' on paired 8k storno and is_paired=false on Bob's unpaired
+  -- Verify storno detail shows storno_staff='Kassza 1', is_paired=false on Bob's unpaired,
+  -- AND consistent GROSS basis (original_amount = event_amount) even when p_net => true (030 fix)
   v_det2 := analytics.staff_risk_details(
-    p_from => '2020-02-10', p_to => '2020-02-10', p_net => false,
+    p_from => '2020-02-10', p_to => '2020-02-10', p_net => true,
     p_restaurant_id => 3, p_kind => 'storno', p_limit => 10, p_offset => 0
   );
-  if (v_det2->>'total')::int <> 3 then
-    raise exception 'T1/Details FAIL: expected 3 storno rows, got %', v_det2->>'total';
+  if (v_det2->>'total')::int <> 3 or (v_det2->>'amount_basis') <> 'gross' then
+    raise exception 'T1/Details FAIL: expected 3 storno rows with amount_basis=gross, got %', v_det2;
   end if;
   select e into v_row from jsonb_array_elements(v_det2->'rows') e where (e->>'receipt_id')::bigint = 99100105;
-  if (v_row->>'is_paired')::boolean <> true or (v_row->>'storno_staff') <> 'Kassza 1' or (v_row->>'event_amount')::numeric <> 8000 then
-    raise exception 'T1/Details FAIL: paired storno detail mismatch: %', v_row;
+  if (v_row->>'is_paired')::boolean <> true
+     or (v_row->>'storno_staff') <> 'Kassza 1'
+     or (v_row->>'original_amount')::numeric <> 8000
+     or (v_row->>'event_amount')::numeric <> 8000 then
+    raise exception 'T1/Details FAIL: paired storno detail gross consistency mismatch: %', v_row;
+  end if;
+  select e into v_row from jsonb_array_elements(v_det2->'rows') e where (e->>'receipt_id')::bigint = 99100107;
+  if (v_row->>'is_paired')::boolean <> true
+     or (v_row->>'original_amount')::numeric <> 4000
+     or (v_row->>'event_amount')::numeric <> 4000 then
+    raise exception 'T1/Details FAIL: zero-total full-discount storno detail mismatch: %', v_row;
   end if;
   select e into v_row from jsonb_array_elements(v_det2->'rows') e where (e->>'receipt_id')::bigint = 99100202;
-  if (v_row->>'is_paired')::boolean <> false or (v_row->>'sub_type') <> 'unpaired' then
+  if (v_row->>'is_paired')::boolean <> false
+     or (v_row->>'sub_type') <> 'unpaired'
+     or (v_row->>'original_amount')::numeric <> 3000
+     or (v_row->>'event_amount')::numeric <> 3000 then
     raise exception 'T1/Details FAIL: unpaired storno detail mismatch: %', v_row;
   end if;
 
@@ -344,15 +369,16 @@ begin
               v_d, v_rid, v_net_flag, v_sum_rc, v_sum_rev, v_dir_rc, v_dir_rev;
           end if;
 
-          -- For Group, also reconcile directly with analytics.overview()
+          -- For Group, also reconcile directly with analytics.overview() including EXACT storno_rate match!
           if v_rid = 0 then
             v_ov := analytics.overview(p_from => v_from, p_to => v_to, p_net => v_net_flag);
             if (v_res->'totals'->>'receipts')::bigint <> (v_ov->'kpis'->>'receipts')::bigint
-               or abs((v_res->'totals'->>'revenue')::numeric - (v_ov->'kpis'->>'revenue')::numeric) > 15 then
-              raise exception 'T5 FAIL vs overview (d=% net=%): sr=(rc=%,rev=%) ov=(%,%)',
+               or abs((v_res->'totals'->>'revenue')::numeric - (v_ov->'kpis'->>'revenue')::numeric) > 15
+               or (v_res->'totals'->>'storno_rate')::numeric is distinct from (v_ov->'kpis'->>'storno_rate')::numeric then
+              raise exception 'T5 FAIL vs overview (d=% net=%): sr=(rc=%,rev=%,storno_rate=%) ov=(%,%,%)',
                 v_d, v_net_flag,
-                v_res->'totals'->>'receipts', v_res->'totals'->>'revenue',
-                v_ov->'kpis'->>'receipts', v_ov->'kpis'->>'revenue';
+                v_res->'totals'->>'receipts', v_res->'totals'->>'revenue', v_res->'totals'->>'storno_rate',
+                v_ov->'kpis'->>'receipts', v_ov->'kpis'->>'revenue', v_ov->'kpis'->>'storno_rate';
             end if;
           end if;
         end loop;
@@ -485,7 +511,28 @@ begin
     end if;
   end loop;
 
-  raise notice 'ALL 029_staff_risk_sales tests PASSED (T1..T6)';
+  -- Verify shared view analytics.v_storno_events & analytics.mv_sales_daily ownership & lockdown (030)
+  select pg_get_userbyid(relowner) into v_owner from pg_class where oid = 'analytics.v_storno_events'::regclass;
+  if v_owner <> 'postgres' then
+    raise exception 'T6 FAIL: v_storno_events owned by %, expected postgres', v_owner;
+  end if;
+  if has_table_privilege('anon', 'analytics.v_storno_events', 'select')
+     or has_table_privilege('authenticated', 'analytics.v_storno_events', 'select')
+     or not has_table_privilege('fruitsys_sync', 'analytics.v_storno_events', 'select') then
+    raise exception 'T6 FAIL: v_storno_events privileges incorrect';
+  end if;
+
+  select pg_get_userbyid(relowner) into v_owner from pg_class where oid = 'analytics.mv_sales_daily'::regclass;
+  if v_owner <> 'postgres' then
+    raise exception 'T6 FAIL: mv_sales_daily owned by %, expected postgres', v_owner;
+  end if;
+  if has_table_privilege('anon', 'analytics.mv_sales_daily', 'select')
+     or has_table_privilege('authenticated', 'analytics.mv_sales_daily', 'select')
+     or not has_table_privilege('fruitsys_sync', 'analytics.mv_sales_daily', 'select') then
+    raise exception 'T6 FAIL: mv_sales_daily privileges incorrect';
+  end if;
+
+  raise notice 'ALL 029+030 staff_risk_sales & unified storno tests PASSED (T1..T6)';
 end $body$;
 
 rollback;

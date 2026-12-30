@@ -117,22 +117,32 @@ describe('analyzeHourlyRisk', () => {
 })
 
 describe('computeReconciliation', () => {
-  it('sums individual + shared + internal to exact grand totals', () => {
+  it('sums every additive column (receipts, revenue, discounts, internal waived, tips) to exact grand totals', () => {
     const staff: StaffRiskRow[] = [
-      makeRow({ staff_name: 'Alice', is_shared_account: false, receipts: 10, revenue: 100_000 }),
-      makeRow({ staff_name: 'POS-1', is_shared_account: true, receipts: 40, revenue: 400_000 }),
+      makeRow({
+        staff_name: 'Alice', is_shared_account: false, receipts: 10, revenue: 100_000,
+        discount_amount: 12_000, tip_amount: 5_000, comp_amount: 30_000, points_amount: 0, staff_meal_amount: 0,
+      }),
+      makeRow({
+        staff_name: 'POS-1', is_shared_account: true, receipts: 40, revenue: 400_000,
+        discount_amount: 25_000, tip_amount: 15_000, comp_amount: 0, points_amount: 8_000, staff_meal_amount: 0,
+      }),
     ]
     const internal: StaffRiskInternalBucket[] = [
       { category: 'comp_repi', receipts: 3, revenue: 5_000, revenue_gross: 5_000, discount_amount: 30_000, face_value: 35_000, storno_count: 0 },
       { category: 'points_pont', receipts: 2, revenue: 10_000, revenue_gross: 10_000, discount_amount: 8_000, face_value: 18_000, storno_count: 0 },
+      { category: 'personal_tab', receipts: 1, revenue: 2_000, revenue_gross: 2_000, discount_amount: 11_000, face_value: 13_000, storno_count: 0 },
     ]
     const rec = computeReconciliation(staff, internal)
     expect(rec.individualReceipts).toBe(10)
     expect(rec.sharedReceipts).toBe(40)
-    expect(rec.internalReceipts).toBe(5)
-    expect(rec.grandReceipts).toBe(55)
-    expect(rec.grandRevenue).toBe(515_000)
-    expect(rec.internalDiscount).toBe(38_000)
+    expect(rec.internalReceipts).toBe(6)
+    expect(rec.grandReceipts).toBe(56)
+    expect(rec.grandRevenue).toBe(517_000)
+    expect(rec.regularDiscount).toBe(37_000)
+    expect(rec.regularTip).toBe(20_000)
+    expect(rec.staffAttributedInternalWaived + rec.otherInternalWaived).toBe(rec.internalDiscount)
+    expect(rec.internalDiscount).toBe(49_000)
   })
 
   it('formats hours and maps internal categories', () => {

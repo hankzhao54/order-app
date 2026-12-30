@@ -160,11 +160,13 @@ function Overview({ L, scope }: Props) {
   ) : (
     <span>{L('foodCost')} · <span className="ps-nowrap">{L('foodCostNetBasis')}</span></span>
   )
-  // Storno "rate" column must be a RATE, not the raw storno count the API returns per store
-  // (that's why it read 110 / 124). rate = storno ÷ (valid + storno). We keep the count in brackets.
+  // Unified site-wide storno rate: storno_events ÷ (all_valid_receipts_incl_internal + storno_events),
+  // 2 decimal places so Group KPI, single-store KPI, per-store table, and detail module match identically.
   const stornoPct = (s: an.OverviewStore) => {
     const denom = s.receipts + s.storno
-    return denom > 0 ? `${formatNumber((s.storno / denom) * 100, { maxDecimals: 1, lang })}% (${num(s.storno, 0, lang)})` : '—'
+    return denom > 0
+      ? `${formatNumber((s.storno / denom) * 100, { maxDecimals: 2, minDecimals: 2, lang })}% (${num(s.storno, 0, lang)})`
+      : '—'
   }
 
   return (
@@ -247,6 +249,7 @@ function Overview({ L, scope }: Props) {
           </tbody>
         </table>
       </Card>
+      <p className="muted small" style={{ marginTop: 6, marginBottom: 0 }}>{L('stornoFormulaNote')}</p>
 
       {/* stornos, discounts, comps & staff / POS-account ranking (reuses date, store, net/gross switchers) */}
       <StaffRiskSalesSection
