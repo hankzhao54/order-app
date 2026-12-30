@@ -67,6 +67,116 @@ export interface SalesTrend { from: string; to: string; bucket: string; series: 
 export interface TopItem { item: string; qty: number; gross: number; lines: number }
 export interface HourPoint { hour: number; receipts: number; gross: number }
 
+// ---- weekday × hour heatmap & peak diagnosis (028) -----------------------------------------------
+export interface HeatmapCell {
+  dow: number // ISO 1=Mon .. 7=Sun
+  hour: number
+  open_days: number
+  has_data: boolean
+  revenue_total: number | null
+  revenue_avg: number | null
+  receipts_total: number | null
+  receipts_avg: number | null
+  guests_total: number | null
+  guests_avg: number | null
+  avg_check: number | null
+  rev_per_guest: number | null
+  missing_guest_receipts: number
+}
+export interface HeatmapOtherCell {
+  dow: number
+  open_days: number
+  has_data: boolean
+  revenue_total: number | null
+  revenue_avg: number | null
+  receipts_total: number | null
+  receipts_avg: number | null
+  guests_total: number | null
+  guests_avg: number | null
+  avg_check: number | null
+  rev_per_guest: number | null
+  missing_guest_receipts: number
+}
+export interface HeatmapWeekday {
+  dow: number
+  open_days: number
+  has_data: boolean
+  low_sample: boolean
+  revenue_total: number | null
+  revenue_avg: number | null
+  receipts_total: number | null
+  receipts_avg: number | null
+  guests_total: number | null
+  guests_avg: number | null
+  avg_check: number | null
+  rev_per_guest: number | null
+  missing_guest_receipts: number
+}
+export interface HeatmapPeriodAvg {
+  open_days: number
+  revenue_avg: number | null
+  receipts_avg: number | null
+  guests_avg: number | null
+}
+export type MealPeriodKey = 'lunch' | 'afternoon' | 'dinner' | 'other'
+export interface HeatmapMealPeriod {
+  period: MealPeriodKey
+  revenue: number
+  revenue_share_pct: number
+  receipts: number
+  receipts_share_pct: number
+  guests: number
+  guests_share_pct: number
+  avg_check: number | null
+  rev_per_guest: number | null
+  missing_guest_receipts: number
+}
+export interface HeatmapTotals {
+  revenue: number
+  revenue_net: number
+  revenue_gross: number
+  receipts: number
+  guests: number
+  avg_check: number | null
+  rev_per_guest: number | null
+  receipts_with_guests: number
+  missing_guest_receipts: number
+  missing_guest_pct: number
+  open_days: number
+  calendar_days: number
+}
+export interface HeatmapMeta {
+  start_hour: number | null
+  end_hour: number | null
+  folded_hours: number[]
+  folded_receipts: number
+  folded_revenue: number
+  cross_day_receipts: number
+  cross_day_revenue: number
+  cross_day_share_pct: number
+  min_weekday_open_days: number
+  has_low_sample_weekdays: boolean
+  has_empty_weekdays: boolean
+  restaurant_id: number | null
+  restaurant_name: string | null
+  store_count: number
+}
+export interface WeekdayHourHeatmap {
+  from: string
+  to: string
+  net: boolean
+  latest_complete_date: string | null
+  hours: number[]
+  cells: HeatmapCell[]
+  other_cells: HeatmapOtherCell[]
+  weekdays: HeatmapWeekday[]
+  workday_avg: HeatmapPeriodAvg
+  weekend_avg: HeatmapPeriodAvg
+  meal_periods: HeatmapMealPeriod[]
+  totals: HeatmapTotals
+  meta: HeatmapMeta
+}
+
 export interface PriceAlertSupplier {
   supplier_name: string | null
   is_blank_supplier: boolean
@@ -476,6 +586,16 @@ export const getTopItems = (p: { from?: string; to?: string; limit?: number; day
   arpc<{ from: string; to: string; items: TopItem[] }>('top_items', { p_from: d(p.from), p_to: d(p.to), p_limit: p.limit ?? 20, p_days: p.days ?? null })
 export const getHourly = (p: { from?: string; to?: string; days?: number | null }) =>
   arpc<{ from: string; to: string; hours: HourPoint[] }>('hourly', { p_from: d(p.from), p_to: d(p.to), p_days: p.days ?? null })
+export const getWeekdayHourHeatmap = (p: {
+  from?: string; to?: string; net: boolean; days?: number | null; restaurantId?: number | null
+}) =>
+  arpc<WeekdayHourHeatmap>('weekday_hour_heatmap', {
+    p_from: d(p.from),
+    p_to: d(p.to),
+    p_net: p.net,
+    p_days: p.days ?? null,
+    p_restaurant_id: p.restaurantId ?? null,
+  })
 export const getPurchasing = (p: { from?: string; to?: string; days?: number | null }) =>
   arpc<Purchasing>('purchasing', { p_from: d(p.from), p_to: d(p.to), p_days: p.days ?? null })
 export const getInventory = (p: { all?: boolean }) =>

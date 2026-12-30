@@ -14,6 +14,7 @@ import { AreaChart, Columns } from './Charts'
 import { ValuationGuardrailsPanel } from './ValuationGuardrailsPanel'
 import { PriceSurgeSection } from './PriceSurgeSection'
 import { StaffRiskSalesSection } from './StaffRiskSalesSection'
+import { WeekdayHourHeatmapSection } from './WeekdayHourHeatmapSection'
 import {
   DATE_PRESETS,
   type DatePreset,
@@ -264,9 +265,10 @@ function Overview({ L, scope }: Props) {
 
 // ---- 2. Sales ------------------------------------------------------------------------------------
 function Sales({ L, scope }: Props) {
-  const [range, setRange] = useState<DatePreset>('12m')
+  const { lang } = useI18n()
+  const [range, setRange] = useState<DatePreset>('90')
   const [net, setNet] = useState(true)
-  const [bucket, setBucket] = useState<'day' | 'week' | 'month'>('month')
+  const [bucket, setBucket] = useState<'day' | 'week' | 'month'>('week')
   const onRangeChange = (next: DatePreset) => {
     setRange(next)
     setBucket(defaultSalesBucket(next))
@@ -285,7 +287,16 @@ function Sales({ L, scope }: Props) {
   return (
     <>
       <RangeBar L={L} range={range} setRange={onRangeChange} from={trend.data?.from ?? from} to={trend.data?.to ?? to} net={net} setNet={setNet} />
-      <Card>
+      <WeekdayHourHeatmapSection
+        L={L}
+        lang={lang}
+        scope={scope}
+        from={from}
+        to={to}
+        days={days}
+        net={net}
+      />
+      <Card style={{ marginTop: 14 }}>
         <div className="row between"><b>{L('salesTrend')}</b>
           <Segmented size="sm" value={bucket} onChange={setBucket} options={[
             { value: 'day', label: L('byDay') }, { value: 'week', label: L('byWeek') }, { value: 'month', label: L('byMonth') }]} />
