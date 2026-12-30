@@ -615,7 +615,7 @@ export function StaffRiskSalesSection({
                   <div className="sr-hr-bars">
                     <div className="sr-hr-track sr-hr-track-rate" title={hourlyMetric === 'storno' ? L('srColStornoRate') : L('srColDiscRate')}>
                       <div
-                        className={`sr-hr-fill ${hourlyMetric === 'storno' ? 'is-storno' : 'is-disc'}`}
+                        className={`sr-hr-fill ${hourlyMetric === 'storno' ? 'is-storno' : 'is-disc'}${h.low_sample ? ' is-low-sample' : ''}`}
                         style={{ width: `${rateW}%` }}
                       />
                     </div>

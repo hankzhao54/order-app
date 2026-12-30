@@ -108,6 +108,8 @@ describe('analyzeHourlyRisk', () => {
     expect(diag.peakStornoHour?.hour).toBe(22)
     expect(diag.peakDiscountRateHour?.hour).toBe(22)
     expect(diag.peakDiscountAmtHour?.hour).toBe(22)
+    // Axis scales from sufficient-sample hours only (2.17, not low-sample 33.33)
+    expect(diag.maxStornoRate).toBe(2.17)
     // Late hours (>=21): 4 / (1+3+4) = 50% of stornos, 400k / 500k = 80% of discount amount
     expect(diag.lateClosingShareStorno).toBe(50)
     expect(diag.lateClosingShareDiscountAmt).toBe(80)

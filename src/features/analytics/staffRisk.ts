@@ -136,8 +136,10 @@ export function analyzeHourlyRisk(hours: StaffRiskHourRow[]): HourlyPeakDiagnosi
   const totalDiscAmt = hours.reduce((s, h) => s + h.discount_amount, 0)
   const lateDiscAmt = hours.filter(h => h.hour >= 21 || h.hour < 4).reduce((s, h) => s + h.discount_amount, 0)
 
-  const maxStornoRate = Math.max(0.1, ...hours.map(h => h.storno_rate ?? 0))
-  const maxDiscountRate = Math.max(0.1, ...hours.map(h => h.discount_rate ?? 0))
+  // Scale bar chart axes against sufficient-sample hours so a single 0-receipt
+  // edge hour (e.g. 1 storno at 10:00 = 100%*) never crushes all regular hours.
+  const maxStornoRate = Math.max(0.1, ...pool.map(h => h.storno_rate ?? 0))
+  const maxDiscountRate = Math.max(0.1, ...pool.map(h => h.discount_rate ?? 0))
   const maxReceipts = Math.max(1, ...hours.map(h => h.receipts))
 
   return {
