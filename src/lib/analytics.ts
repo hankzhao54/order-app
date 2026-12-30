@@ -297,6 +297,175 @@ export interface ValuationAnomalies {
   rows: ValuationAnomalyRow[]
 }
 
+// ---- stornos, discounts, complimentary/internal tabs & staff ranking (029) -----------------------
+export type InternalTabCategory =
+  | 'comp_repi'
+  | 'points_pont'
+  | 'staff_meal'
+  | 'waste_selejt'
+  | 'personal_tab'
+
+export interface StaffRiskMeta {
+  min_discount_ft: number
+  min_sample_receipts: number
+  all_shared_accounts: boolean
+  individual_staff_count: number
+  shared_account_count: number
+  tip_recorded_receipts: number
+  tip_recorded_pct: number
+  tip_low_coverage: boolean
+  service_fee_receipts: number
+  service_fee_amount: number
+  overview_storno_raw_rows: number
+  unpaired_storno_count: number
+  negative_discount_rows: number
+  missing_guest_receipts: number
+}
+
+export interface StaffRiskTotals {
+  receipts: number
+  revenue: number
+  revenue_gross: number
+  regular_receipts: number
+  regular_revenue: number
+  regular_gross: number
+  internal_receipts: number
+  internal_revenue: number
+  internal_gross: number
+  internal_discount: number
+  guests: number
+  avg_per_guest: number | null
+  storno_pairs: number
+  storno_unpaired: number
+  storno_events: number
+  regular_storno_events: number
+  internal_storno_events: number
+  storno_amount: number
+  storno_amount_all: number
+  storno_rate: number | null
+  discount_receipts: number
+  discount_amount: number
+  discount_rate: number | null
+  large_discount_count: number
+  full_comp_regular_count: number
+  full_comp_regular_amount: number
+  tip_amount: number
+  tip_rate: number | null
+  service_fee_amount: number
+}
+
+export interface StaffRiskRow {
+  restaurant_id: number
+  restaurant_name: string
+  staff_name: string
+  is_shared_account: boolean
+  low_sample: boolean
+  receipts: number
+  revenue: number
+  revenue_gross: number
+  guests: number
+  receipts_with_guests: number
+  avg_per_guest: number | null
+  storno_count: number
+  storno_paired: number
+  storno_unpaired: number
+  storno_amount: number
+  storno_rate: number | null
+  discount_count: number
+  discount_amount: number
+  discount_rate: number | null
+  large_discount_count: number
+  comp_count: number
+  comp_amount: number
+  points_count: number
+  points_amount: number
+  staff_meal_count: number
+  staff_meal_amount: number
+  other_internal_count: number
+  other_internal_amount: number
+  tip_count: number
+  tip_amount: number
+  tip_rate: number | null
+  service_fee_amount: number
+}
+
+export interface StaffRiskInternalBucket {
+  category: InternalTabCategory
+  receipts: number
+  revenue: number
+  revenue_gross: number
+  discount_amount: number
+  face_value: number
+  storno_count: number
+}
+
+export interface StaffRiskHourRow {
+  hour: number
+  receipts: number
+  storno_count: number
+  storno_amount: number
+  storno_rate: number | null
+  discount_count: number
+  large_discount_count: number
+  discount_amount: number
+  discount_rate: number | null
+  discount_value_rate: number | null
+  low_sample: boolean
+}
+
+export interface StaffRiskSummary {
+  from: string
+  to: string
+  net: boolean
+  latest_complete_date: string | null
+  restaurant_id: number | null
+  restaurant_name: string | null
+  meta: StaffRiskMeta
+  totals: StaffRiskTotals
+  staff_rows: StaffRiskRow[]
+  internal_buckets: StaffRiskInternalBucket[]
+  hourly: StaffRiskHourRow[]
+}
+
+export type StaffRiskDetailKind = 'all' | 'storno' | 'large_discount' | 'internal'
+
+export interface StaffRiskDetailRow {
+  event_type: 'storno' | 'large_discount' | 'full_discount' | 'internal'
+  sub_type: string
+  receipt_id: number
+  restaurant_id: number
+  restaurant_name: string
+  business_date: string
+  opened_at: string
+  event_at: string
+  table_name: string | null
+  area: string | null
+  staff_name: string
+  is_shared_account: boolean
+  storno_staff: string | null
+  rung_by: string | null
+  original_amount: number
+  event_amount: number
+  final_gross: number
+  discount_pct: number | null
+  is_paired: boolean | null
+  internal_category: InternalTabCategory | null
+  vip_label: string | null
+}
+
+export interface StaffRiskDetails {
+  from: string
+  to: string
+  net: boolean
+  kind: StaffRiskDetailKind
+  min_discount_ft: number
+  total: number
+  limit: number
+  offset: number
+  has_more: boolean
+  rows: StaffRiskDetailRow[]
+}
+
 // ---- calls ---------------------------------------------------------------------------------------
 export const getScopeInfo = () => arpc<ScopeInfo>('scope_info')
 export const getOverview = (p: { from?: string; to?: string; net: boolean; days?: number | null }) =>
@@ -326,5 +495,47 @@ export const getValuationAnomalies = (p: { all?: boolean; layer?: ValuationAnoma
     p_all: !!p.all,
     p_layer: p.layer ?? 'ab',
     p_limit: p.limit ?? 100,
+    p_offset: p.offset ?? 0,
+  })
+export const getStaffRiskSummary = (p: {
+  from?: string
+  to?: string
+  net: boolean
+  days?: number | null
+  restaurantId?: number | null
+  minDiscount?: number
+  minSample?: number
+}) =>
+  arpc<StaffRiskSummary>('staff_risk_summary', {
+    p_from: d(p.from),
+    p_to: d(p.to),
+    p_net: p.net,
+    p_days: p.days ?? null,
+    p_restaurant_id: p.restaurantId ?? null,
+    p_min_discount: p.minDiscount ?? 5000,
+    p_min_sample: p.minSample ?? 30,
+  })
+export const getStaffRiskDetails = (p: {
+  from?: string
+  to?: string
+  net: boolean
+  days?: number | null
+  restaurantId?: number | null
+  kind?: StaffRiskDetailKind
+  minDiscount?: number
+  includeInternal?: boolean
+  limit?: number
+  offset?: number
+}) =>
+  arpc<StaffRiskDetails>('staff_risk_details', {
+    p_from: d(p.from),
+    p_to: d(p.to),
+    p_net: p.net,
+    p_days: p.days ?? null,
+    p_restaurant_id: p.restaurantId ?? null,
+    p_kind: p.kind ?? 'all',
+    p_min_discount: p.minDiscount ?? 5000,
+    p_include_internal: !!p.includeInternal,
+    p_limit: p.limit ?? 50,
     p_offset: p.offset ?? 0,
   })

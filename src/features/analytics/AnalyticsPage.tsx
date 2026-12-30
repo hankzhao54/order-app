@@ -13,6 +13,7 @@ import { formatAuditDetail } from './auditText'
 import { AreaChart, Columns } from './Charts'
 import { ValuationGuardrailsPanel } from './ValuationGuardrailsPanel'
 import { PriceSurgeSection } from './PriceSurgeSection'
+import { StaffRiskSalesSection } from './StaffRiskSalesSection'
 import {
   DATE_PRESETS,
   type DatePreset,
@@ -245,6 +246,18 @@ function Overview({ L, scope }: Props) {
           </tbody>
         </table>
       </Card>
+
+      {/* stornos, discounts, comps & staff / POS-account ranking (reuses date, store, net/gross switchers) */}
+      <StaffRiskSalesSection
+        L={L}
+        lang={lang}
+        scope={scope}
+        from={o.from}
+        to={o.to}
+        days={days}
+        net={net}
+        restaurantId={single ? single.restaurant_id : null}
+      />
     </>
   )
 }
