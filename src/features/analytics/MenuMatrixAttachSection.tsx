@@ -147,6 +147,7 @@ export function MenuMatrixAttachSection({
   const [hoveredItem, setHoveredItem] = useState<an.MenuMatrixItem | null>(null)
   const [selectedDish, setSelectedDish] = useState<an.MenuMatrixItem | null>(null)
   const [expandedMatrixKeys, setExpandedMatrixKeys] = useState<Record<string, boolean>>({})
+  const [showAllMatrix, setShowAllMatrix] = useState(false)
 
   // Cost-to-Verify state
   const [reasonFilter, setReasonFilter] = useState<'all' | an.UnverifiedReason>('all')
@@ -206,6 +207,7 @@ export function MenuMatrixAttachSection({
   const sep = lang === 'zh' ? '：' : ': '
   const revColLabel = net ? L('mmColRevNet') : L('mmColRevGross')
   const taxTag = net ? L('net') : L('gross')
+  const shortTax = net ? L('mmTaxNetShort') : L('mmTaxGrossShort')
   const showStoreBadge = multiStore && effectiveRestaurantId == null
 
   // Group-filtered matrix items
@@ -224,7 +226,9 @@ export function MenuMatrixAttachSection({
         : groupMatrixItems.filter(i => i.quadrant === quadFilter),
     [groupMatrixItems, quadFilter],
   )
-  const matrixTotals = useMemo(() => sumMatrixRows(visibleMatrixItems), [visibleMatrixItems])
+  const shownMatrixItems = showAllMatrix ? visibleMatrixItems : visibleMatrixItems.slice(0, 20)
+  const matrixTotals = useMemo(() => sumMatrixRows(shownMatrixItems), [shownMatrixItems])
+  const matrixAllTotals = useMemo(() => sumMatrixRows(visibleMatrixItems), [visibleMatrixItems])
 
   const scatterLayout = useMemo(
     () =>
@@ -364,6 +368,7 @@ export function MenuMatrixAttachSection({
                 onChange={v => {
                   setMajorGroup(v as an.MenuMajorGroup)
                   setQuadFilter('all')
+                  setShowAllMatrix(false)
                   setHoveredItem(null)
                 }}
                 options={(mData.groups ?? []).map(g => {
@@ -672,7 +677,7 @@ export function MenuMatrixAttachSection({
                         </tr>
                       </thead>
                       <tbody>
-                        {visibleMatrixItems.map(it => {
+                        {shownMatrixItems.map(it => {
                           const canExpand = it.variant_count > 1
                           const isOpen = !!expandedMatrixKeys[it.item_key]
                           return (
@@ -776,7 +781,14 @@ export function MenuMatrixAttachSection({
                       </tbody>
                       <tfoot>
                         <tr className="hm-meal-total-row">
-                          <td colSpan={2}><b>{L('mmTotalRow').replace('{n}', String(visibleMatrixItems.length))}</b></td>
+                          <td colSpan={2}>
+                            <b>
+                              {L('mmTotalRow').replace('{n}', String(shownMatrixItems.length))}
+                              {!showAllMatrix && visibleMatrixItems.length > shownMatrixItems.length
+                                ? ` / ${visibleMatrixItems.length}`
+                                : ''}
+                            </b>
+                          </td>
                           <td className="num ps-nowrap"><b>{num(matrixTotals.qty, 0, lang)}</b></td>
                           <td className="num">—</td>
                           <td className="num">—</td>
@@ -792,7 +804,7 @@ export function MenuMatrixAttachSection({
 
                 {/* Mobile List-First Cards (< 720px, zero page horizontal scroll) */}
                 <div className="mm-mobile">
-                  {visibleMatrixItems.map(it => {
+                  {shownMatrixItems.map(it => {
                     const canExpand = it.variant_count > 1
                     const isOpen = !!expandedMatrixKeys[it.item_key]
                     return (
@@ -862,20 +874,30 @@ export function MenuMatrixAttachSection({
                   <div className="mm-card mm-card-total">
                     <div className="mm-card-top">
                       <b>{L('mmTotalRow').replace('{n}', String(visibleMatrixItems.length))}</b>
-                      <b className="ps-nowrap">{huf(matrixTotals.revenue, lang)}</b>
+                      <b className="ps-nowrap">{huf(matrixAllTotals.revenue, lang)}</b>
                     </div>
                     <div className="mm-card-grid">
                       <div className="mm-kv">
                         <span className="muted small">{L('mmColQty')}</span>
-                        <b className="ps-nowrap">{num(matrixTotals.qty, 0, lang)}</b>
+                        <b className="ps-nowrap">{num(matrixAllTotals.qty, 0, lang)}</b>
                       </div>
                       <div className="mm-kv">
                         <span className="muted small">{L('mmColTotalMargin')}</span>
-                        <b className="ps-nowrap">{huf(matrixTotals.totalMarginNet, lang)}</b>
+                        <b className="ps-nowrap">{huf(matrixAllTotals.totalMarginNet, lang)}</b>
                       </div>
                     </div>
                   </div>
                 </div>
+
+                {visibleMatrixItems.length > 20 && (
+                  <div className="center" style={{ marginTop: 10 }}>
+                    <Button size="sm" variant="secondary" onClick={() => setShowAllMatrix(s => !s)}>
+                      {showAllMatrix
+                        ? L('mmUnvShowLess')
+                        : L('mmUnvShowAll').replace('{n}', String(visibleMatrixItems.length))}
+                    </Button>
+                  </div>
+                )}
               </>
             )}
           </>
@@ -1347,8 +1369,8 @@ export function MenuMatrixAttachSection({
                       <th>{L('mmColStore')}</th>
                       <th className="num">{L('mmColMainRc')}</th>
                       <th>{L('mmColAttachRate')}</th>
-                      <th className="num">{L('mmColCheckWith')} ({taxTag})</th>
-                      <th className="num">{L('mmColCheckWithout')} ({taxTag})</th>
+                      <th className="num">{L('mmColCheckWith')} ({shortTax})</th>
+                      <th className="num">{L('mmColCheckWithout')} ({shortTax})</th>
                       <th className="num">{L('mmColCheckDiff')}</th>
                       <th className="num">{L('mmColPerGuestWith')} / {L('mmColPerGuestWithout')}</th>
                       <th className="num">{L('mmColAvgGuests')}</th>

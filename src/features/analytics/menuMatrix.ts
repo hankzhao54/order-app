@@ -123,36 +123,44 @@ export function computeScatterLayout(
 
   // Sort by revenue descending so top revenue dishes get priority for collision-free labels
   const sorted = [...items].sort((a, b) => b.revenue - a.revenue)
+  const dotBoxes = sorted.map(item => {
+    const cx = xOf(item.qty)
+    const cy = yOf(item.unit_margin_net)
+    const r = rOf(item.revenue) + 3
+    return { x1: cx - r, y1: cy - r, x2: cx + r, y2: cy + r }
+  })
   const placedBoxes: { x1: number; y1: number; x2: number; y2: number }[] = []
   let labelCount = 0
 
-  const overlaps = (box: { x1: number; y1: number; x2: number; y2: number }) =>
-    placedBoxes.some(b => !(box.x2 < b.x1 || box.x1 > b.x2 || box.y2 < b.y1 || box.y1 > b.y2))
+  const overlapsAny = (
+    box: { x1: number; y1: number; x2: number; y2: number },
+    boxes: readonly { x1: number; y1: number; x2: number; y2: number }[],
+  ) => boxes.some(b => !(box.x2 < b.x1 || box.x1 > b.x2 || box.y2 < b.y1 || box.y1 > b.y2))
 
   const points: ScatterPoint[] = sorted.map(item => {
     const cx = xOf(item.qty)
     const cy = yOf(item.unit_margin_net)
     const r = rOf(item.revenue)
     const shortLabel = truncateLabel(item.display_name, 16)
-    const estW = Math.max(46, shortLabel.length * 6.4 + 8)
-    const estH = 15
+    const estW = Math.max(48, shortLabel.length * 6.8 + 10)
+    const estH = 16
 
     let showLabel = false
     let labelX = cx
-    let labelY = cy - r - 5
+    let labelY = cy - r - 6
 
     if (labelCount < maxLabels) {
-      // Try 4 candidate positions around the dot: top, bottom, right, left
+      // Try 4 candidate positions around the dot: top, bottom, right, left (avoiding both labels AND dots)
       const candidates = [
-        { lx: cx, ly: cy - r - 5, x1: cx - estW / 2, y1: cy - r - 5 - estH, x2: cx + estW / 2, y2: cy - r - 2 },
-        { lx: cx, ly: cy + r + 13, x1: cx - estW / 2, y1: cy + r + 1, x2: cx + estW / 2, y2: cy + r + 15 },
-        { lx: cx + r + 5 + estW / 2, ly: cy + 4, x1: cx + r + 4, y1: cy - 8, x2: cx + r + 6 + estW, y2: cy + 8 },
-        { lx: cx - r - 5 - estW / 2, ly: cy + 4, x1: cx - r - 6 - estW, y1: cy - 8, x2: cx - r - 4, y2: cy + 8 },
+        { lx: cx, ly: cy - r - 6, x1: cx - estW / 2, y1: cy - r - 6 - estH, x2: cx + estW / 2, y2: cy - r - 2 },
+        { lx: cx, ly: cy + r + 14, x1: cx - estW / 2, y1: cy + r + 2, x2: cx + estW / 2, y2: cy + r + 16 },
+        { lx: cx + r + 6 + estW / 2, ly: cy + 4, x1: cx + r + 5, y1: cy - 8, x2: cx + r + 7 + estW, y2: cy + 8 },
+        { lx: cx - r - 6 - estW / 2, ly: cy + 4, x1: cx - r - 7 - estW, y1: cy - 8, x2: cx - r - 5, y2: cy + 8 },
       ]
       for (const c of candidates) {
         if (c.x1 >= padLeft && c.x2 <= width - padRight + 8 && c.y1 >= padTop - 4 && c.y2 <= height - padBottom) {
-          if (!overlaps(c)) {
-            placedBoxes.push({ x1: c.x1 - 2, y1: c.y1 - 2, x2: c.x2 + 2, y2: c.y2 + 2 })
+          if (!overlapsAny(c, placedBoxes) && !overlapsAny(c, dotBoxes)) {
+            placedBoxes.push({ x1: c.x1 - 3, y1: c.y1 - 3, x2: c.x2 + 3, y2: c.y2 + 3 })
             showLabel = true
             labelX = c.lx
             labelY = c.ly

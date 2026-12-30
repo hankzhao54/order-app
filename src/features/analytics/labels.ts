@@ -399,6 +399,8 @@ const en: Dict = {
   mmDetailTitle: 'Dish Detail',
   mmDetailVariants: 'POS channel breakdown',
   mmDetailNoVariants: 'Single POS item',
+  mmTaxNetShort: 'ex-VAT',
+  mmTaxGrossShort: 'incl. VAT',
 }
 
 const hu: Dict = {
@@ -786,6 +788,8 @@ const hu: Dict = {
   mmDetailTitle: 'Tétel részletei',
   mmDetailVariants: 'POS-csatorna bontás',
   mmDetailNoVariants: 'Egyetlen POS tétel',
+  mmTaxNetShort: 'nettó',
+  mmTaxGrossShort: 'bruttó',
 }
 
 const zh: Dict = {
@@ -1173,6 +1177,8 @@ const zh: Dict = {
   mmDetailTitle: '菜品明细',
   mmDetailVariants: '各 POS 渠道明细',
   mmDetailNoVariants: '单一 POS 品项',
+  mmTaxNetShort: '不含税',
+  mmTaxGrossShort: '含税',
 }
 
 export const ANALYTICS_DICTS: Record<Lang, Dict> = { en, hu, zh }
