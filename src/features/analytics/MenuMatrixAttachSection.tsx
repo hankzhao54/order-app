@@ -23,11 +23,13 @@ import {
   attachBarWidthPct,
   computeScatterLayout,
   filterAttachRowsByChannel,
+  findOverlappingPoints,
   sortCoPairs,
   sumMatrixRows,
   sumUnverifiedRows,
   type AttachBucketKey,
   type PairSortKey,
+  type ScatterPoint,
 } from './menuMatrix'
 
 const REASON_ORDER: readonly an.UnverifiedReason[] = [
@@ -145,7 +147,9 @@ export function MenuMatrixAttachSection({
   const [quadFilter, setQuadFilter] = useState<'all' | an.MenuQuadrant>('all')
   const [showScatterMobile, setShowScatterMobile] = useState(false)
   const [hoveredItem, setHoveredItem] = useState<an.MenuMatrixItem | null>(null)
+  const [hoveredClusterCount, setHoveredClusterCount] = useState(1)
   const [selectedDish, setSelectedDish] = useState<an.MenuMatrixItem | null>(null)
+  const [selectedCluster, setSelectedCluster] = useState<an.MenuMatrixItem[]>([])
   const [expandedMatrixKeys, setExpandedMatrixKeys] = useState<Record<string, boolean>>({})
   const [showAllMatrix, setShowAllMatrix] = useState(false)
 
@@ -230,16 +234,43 @@ export function MenuMatrixAttachSection({
   const matrixTotals = useMemo(() => sumMatrixRows(shownMatrixItems), [shownMatrixItems])
   const matrixAllTotals = useMemo(() => sumMatrixRows(visibleMatrixItems), [visibleMatrixItems])
 
+  const isRelativeScatter = showStoreBadge && (activeGroupSummary?.store_medians?.length ?? 0) > 1
   const scatterLayout = useMemo(
     () =>
       computeScatterLayout(
         groupMatrixItems,
         activeGroupSummary?.median_qty ?? null,
         activeGroupSummary?.median_unit_margin ?? null,
-        { width: 760, height: 370, maxLabels: 12 },
+        {
+          width: 760,
+          height: 370,
+          maxLabels: 12,
+          mode: isRelativeScatter ? 'relative' : 'raw',
+        },
       ),
-    [groupMatrixItems, activeGroupSummary?.median_qty, activeGroupSummary?.median_unit_margin],
+    [groupMatrixItems, activeGroupSummary?.median_qty, activeGroupSummary?.median_unit_margin, isRelativeScatter],
   )
+  const minStoreComparable = mData?.thresholds.min_store_comparable ?? 8
+  const attachRatioColLabel =
+    attachBucket === 'drink'
+      ? L('mmColMainRcDrink')
+      : attachBucket === 'side'
+        ? L('mmColMainRcSide')
+        : L('mmColMainRcAddon')
+
+  const openSingleDish = (item: an.MenuMatrixItem) => {
+    setSelectedCluster([])
+    setSelectedDish(item)
+  }
+  const openScatterPoint = (pt: ScatterPoint) => {
+    const visiblePts =
+      quadFilter === 'all'
+        ? scatterLayout.points
+        : scatterLayout.points.filter(p => p.item.quadrant === quadFilter)
+    const cluster = findOverlappingPoints(visiblePts, pt, 14)
+    setSelectedCluster(cluster.length > 1 ? cluster : [])
+    setSelectedDish(pt.item)
+  }
 
   // Filtered unverified items
   const filteredUnverified = useMemo(() => {
@@ -384,18 +415,39 @@ export function MenuMatrixAttachSection({
               <span className="muted small mm-tax-pill">{taxTag}</span>
             </div>
 
-            {/* Median split explanation + methodology */}
+            {/* Store-scoped median split explanation + low-sample flags */}
             {activeGroupSummary && activeGroupSummary.verified_count > 0 && (
-              <p className="note note-info gap-1 mm-rule-note">
-                <Info size={15} aria-hidden />
-                <span>
-                  {L('mmMedianRule')
-                    .replace('{q}', num(activeGroupSummary.median_qty ?? 0, 1, lang))
-                    .replace('{m}', huf(activeGroupSummary.median_unit_margin ?? 0, lang))}
-                  {' '}
-                  <span className="muted">{L('mmCostMethodNote')}</span>
-                </span>
-              </p>
+              <div className="note note-info gap-1 mm-rule-note mm-median-block">
+                <Info size={15} aria-hidden style={{ flex: 'none', marginTop: 2 }} />
+                <div className="mm-median-body">
+                  <div>
+                    {isRelativeScatter
+                      ? L('mmMedianRuleGroup')
+                      : L('mmMedianRule')
+                          .replace('{q}', num(activeGroupSummary.median_qty ?? 0, 1, lang))
+                          .replace('{m}', huf(activeGroupSummary.median_unit_margin ?? 0, lang))}
+                    {' '}
+                    <span className="muted">{L('mmCostMethodNote')}</span>
+                  </div>
+                  {activeGroupSummary.store_medians && activeGroupSummary.store_medians.length > 0 && (
+                    <div className="mm-store-med-strip">
+                      {activeGroupSummary.store_medians.map(sm => (
+                        <span key={sm.restaurant_id} className="mm-store-med-chip">
+                          <b>{sm.store_name}</b>
+                          <span>
+                            ≥ {num(sm.median_qty ?? 0, 0, lang)} · ≥ {huf(sm.median_unit_margin ?? 0, lang)}
+                          </span>
+                          {sm.low_sample && (
+                            <Badge tone="warn" className="mm-mini-badge">
+                              {L('mmStoreLowSampleNote').replace('{n}', String(minStoreComparable))} ({sm.comparable_count})
+                            </Badge>
+                          )}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
             )}
 
             {/* Quadrant filter chips with shape + count */}
@@ -483,9 +535,16 @@ export function MenuMatrixAttachSection({
                         <span className="hm-nowrap muted">
                           {L('mmColCostNet')}{sep}{huf(hoveredItem.unit_cost_net, lang)} ({formatNumber(hoveredItem.cost_ratio_list_pct, { maxDecimals: 1, lang })}%)
                         </span>
+                        {hoveredClusterCount > 1 && (
+                          <Badge tone="info" className="mm-mini-badge">
+                            {L('mmClusterCount').replace('{n}', String(hoveredClusterCount))}
+                          </Badge>
+                        )}
                       </div>
                     ) : (
-                      <span className="muted small">{L('mmScatterTitle')}</span>
+                      <span className="muted small">
+                        {isRelativeScatter ? L('mmScatterTitleRelative') : L('mmScatterTitle')}
+                      </span>
                     )}
                   </div>
 
@@ -494,7 +553,7 @@ export function MenuMatrixAttachSection({
                       viewBox={`0 0 ${scatterLayout.width} ${scatterLayout.height}`}
                       className="mm-svg"
                       role="img"
-                      aria-label={L('mmScatterTitle')}
+                      aria-label={isRelativeScatter ? L('mmScatterTitleRelative') : L('mmScatterTitle')}
                     >
                       {/* Quadrant background tint */}
                       {scatterLayout.medianX != null && scatterLayout.medianY != null && (
@@ -546,7 +605,9 @@ export function MenuMatrixAttachSection({
                             y={scatterLayout.height - scatterLayout.padBottom + 16}
                             textAnchor="middle"
                           >
-                            {num(t.value, 0, lang)}
+                            {isRelativeScatter
+                              ? `${formatNumber(t.value, { maxDecimals: 1, lang })}×`
+                              : num(t.value, 0, lang)}
                           </text>
                         </g>
                       ))}
@@ -565,7 +626,9 @@ export function MenuMatrixAttachSection({
                             y={t.y + 4}
                             textAnchor="end"
                           >
-                            {num(t.value, 0, lang)}
+                            {isRelativeScatter
+                              ? `${formatNumber(t.value, { maxDecimals: 1, lang })}×`
+                              : num(t.value, 0, lang)}
                           </text>
                         </g>
                       ))}
@@ -611,7 +674,7 @@ export function MenuMatrixAttachSection({
                         y={scatterLayout.height - 6}
                         textAnchor="middle"
                       >
-                        {L('mmScatterAxisX')}
+                        {isRelativeScatter ? L('mmScatterAxisXRel') : L('mmScatterAxisX')}
                       </text>
                       <text
                         className="mm-axis-title"
@@ -620,10 +683,10 @@ export function MenuMatrixAttachSection({
                         textAnchor="middle"
                         transform={`rotate(-90, 16, ${(scatterLayout.padTop + scatterLayout.height - scatterLayout.padBottom) / 2})`}
                       >
-                        {L('mmScatterAxisY')}
+                        {isRelativeScatter ? L('mmScatterAxisYRel') : L('mmScatterAxisY')}
                       </text>
 
-                      {/* Points */}
+                      {/* Points (largest first so smaller overlapping dots render on top & stay clickable) */}
                       {scatterLayout.points.map(pt => {
                         const dimmed = quadFilter !== 'all' && pt.item.quadrant !== quadFilter
                         const isSel = selectedDish?.item_key === pt.item.item_key || hoveredItem?.item_key === pt.item.item_key
@@ -631,9 +694,19 @@ export function MenuMatrixAttachSection({
                           <g
                             key={pt.item.item_key}
                             className={`mm-pt-group${dimmed ? ' is-dim' : ''}`}
-                            onMouseEnter={() => setHoveredItem(pt.item)}
-                            onMouseLeave={() => setHoveredItem(null)}
-                            onClick={() => setSelectedDish(pt.item)}
+                            onMouseEnter={() => {
+                              setHoveredItem(pt.item)
+                              const vis =
+                                quadFilter === 'all'
+                                  ? scatterLayout.points
+                                  : scatterLayout.points.filter(p => p.item.quadrant === quadFilter)
+                              setHoveredClusterCount(findOverlappingPoints(vis, pt, 14).length)
+                            }}
+                            onMouseLeave={() => {
+                              setHoveredItem(null)
+                              setHoveredClusterCount(1)
+                            }}
+                            onClick={() => openScatterPoint(pt)}
                           >
                             <ScatterMarker
                               quadrant={pt.item.quadrant}
@@ -685,7 +758,7 @@ export function MenuMatrixAttachSection({
                               <tr
                                 key={it.item_key}
                                 className={canExpand ? 'ps-expandable-row' : undefined}
-                                onClick={() => (canExpand ? toggleMatrixExpand(it.item_key) : setSelectedDish(it))}
+                                onClick={() => (canExpand ? toggleMatrixExpand(it.item_key) : openSingleDish(it))}
                               >
                                 <td>
                                   <div className="mm-dish-cell">
@@ -1367,7 +1440,7 @@ export function MenuMatrixAttachSection({
                   <thead>
                     <tr>
                       <th>{L('mmColStore')}</th>
-                      <th className="num">{L('mmColMainRc')}</th>
+                      <th className="num">{attachRatioColLabel}</th>
                       <th>{L('mmColAttachRate')}</th>
                       <th className="num">{L('mmColCheckWith')} ({shortTax})</th>
                       <th className="num">{L('mmColCheckWithout')} ({shortTax})</th>
@@ -1457,7 +1530,7 @@ export function MenuMatrixAttachSection({
                       )}
                     </div>
                     <div className="small muted">
-                      {L('mmColMainRc')}{sep}{num(b.attach_receipts, 0, lang)} / {num(row.main_receipts, 0, lang)}
+                      {attachRatioColLabel}{sep}{num(b.attach_receipts, 0, lang)} / {num(row.main_receipts, 0, lang)}
                     </div>
                     <div className="mm-card-grid">
                       <div className="mm-kv">
@@ -1627,11 +1700,37 @@ export function MenuMatrixAttachSection({
          ======================================================================================== */}
       <Sheet
         open={selectedDish != null}
-        onClose={() => setSelectedDish(null)}
+        onClose={() => {
+          setSelectedDish(null)
+          setSelectedCluster([])
+        }}
         title={selectedDish ? selectedDish.display_name : L('mmDetailTitle')}
       >
         {selectedDish && (
           <div className="hm-sheet-body">
+            {selectedCluster.length > 1 && (
+              <div className="mm-cluster-bar">
+                <div className="small muted">
+                  {L('mmClusterLabel').replace('{n}', String(selectedCluster.length))}
+                </div>
+                <div className="mm-cluster-chips">
+                  {selectedCluster.map(c => (
+                    <button
+                      key={c.item_key}
+                      type="button"
+                      className={`mm-rpill${c.item_key === selectedDish.item_key ? ' on' : ''}`}
+                      onClick={() => setSelectedDish(c)}
+                    >
+                      <span className={`mm-sym mm-sym-${c.quadrant}`} aria-hidden>
+                        {QUADRANT_SYMBOL[c.quadrant]}
+                      </span>
+                      <HuName text={c.display_name} entityType="product" editable={false} />
+                      {showStoreBadge && <span className="muted small">({c.store_name})</span>}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="hm-sheet-meta">
               <span className={`mm-qtag mm-q-${selectedDish.quadrant}`}>
                 <span aria-hidden>{QUADRANT_SYMBOL[selectedDish.quadrant]}</span>
@@ -1639,7 +1738,22 @@ export function MenuMatrixAttachSection({
               </span>
               <Badge tone="neutral">{selectedDish.store_name}</Badge>
               <Badge tone="neutral">{L('mmColDays')}: {num(selectedDish.sold_days, 0, lang)}</Badge>
+              {selectedDish.store_low_sample && (
+                <Badge tone="warn">
+                  {L('mmStoreLowSampleNote').replace('{n}', String(minStoreComparable))}
+                </Badge>
+              )}
             </div>
+            {selectedDish.store_median_qty != null && selectedDish.store_median_unit_margin != null && (
+              <div className="small muted">
+                {L('mmStoreMedianRef')
+                  .replace('{q}', num(selectedDish.store_median_qty, 0, lang))
+                  .replace('{m}', huf(selectedDish.store_median_unit_margin, lang))}
+                {selectedDish.rel_qty != null && selectedDish.rel_unit_margin != null
+                  ? ` (${formatNumber(selectedDish.rel_qty, { maxDecimals: 2, lang })}× · ${formatNumber(selectedDish.rel_unit_margin, { maxDecimals: 2, lang })}×)`
+                  : ''}
+              </div>
+            )}
             <div className="hm-sheet-grid">
               <div className="hm-sheet-box">
                 <div className="hm-sheet-row">

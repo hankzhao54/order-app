@@ -232,6 +232,9 @@ begin
   insert into fruitsys.receipt_lines (restaurant_id, receipt_id, line_no, qty, unit_price, item, is_sub) values
     (3, 9918001, 1, 1, 4200, 'Test Ramen adag', false);
 
+  -- Incrementally refresh menu summary tables for the newly inserted synthetic window
+  perform analytics._refresh_menu_summaries(false);
+
   -- Run analytics.menu_matrix on synthetic window (Nettó)
   v_res := analytics.menu_matrix(
     p_from => '2020-04-01', p_to => '2020-05-10', p_net => true, p_restaurant_id => 3, p_merge_channels => true
@@ -294,6 +297,10 @@ begin
   select elem into v_item from jsonb_array_elements(v_res->'matrix_items') elem where elem->>'display_name' = 'Test New Dish';
   if v_item is null or v_item->>'quadrant' <> 'insufficient_data' or (v_item->>'is_insufficient')::boolean <> true then
     raise exception 'T2b FAIL: Test New Dish expected quadrant=insufficient_data, got %', v_item;
+  end if;
+  -- Store 3 synthetic mains has only 3 comparable verified dishes (< 8) -> store_low_sample MUST be true!
+  if (v_item->>'store_low_sample')::boolean <> true or (v_item->>'store_comparable_count')::int >= 8 then
+    raise exception 'T2b FAIL: expected store_low_sample=true when comparable_count < 8, got %', v_item;
   end if;
 
   -- T2c: Exact reconciliation waterfall (both Nettó and Bruttó)
@@ -385,7 +392,7 @@ begin
   --     in BOTH Nettó (true) and Bruttó (false).
   -- ==============================================================================================
   v_allowed := analytics.scope_restaurants();
-  foreach v_d in array array[7, 30, 90] loop
+  foreach v_d in array array[7, 30, 90, 365] loop
     foreach v_rid in array array[null::int, 1, 3] loop
       foreach v_net_flag in array array[true, false] loop
         v_res := analytics.menu_matrix(p_days => v_d, p_net => v_net_flag, p_restaurant_id => v_rid);
@@ -445,7 +452,33 @@ begin
       end loop;
     end loop;
   end loop;
-  raise notice 'T4 PASS: live independent SQL reconciliation across 7d/30d/90d x (Group, Tigris, Bistro) x (Net, Gross)';
+  raise notice 'T4 PASS: live independent SQL reconciliation across 7d/30d/90d/365d x (Group, Tigris, Bistro) x (Net, Gross)';
+
+  -- ==============================================================================================
+  -- T6: Store-scoped median consistency (Group quadrant === Single-Store quadrant for EVERY dish)
+  -- ==============================================================================================
+  declare
+    v_mismatch int;
+  begin
+    with grp as (
+      select e->>'item_key' as k, e->>'quadrant' as q
+      from jsonb_array_elements(analytics.menu_matrix(p_days => 90, p_net => true, p_restaurant_id => null)->'matrix_items') e
+    ),
+    singles as (
+      select e->>'item_key' as k, e->>'quadrant' as q
+      from unnest(v_allowed) as s(rid),
+           lateral jsonb_array_elements(analytics.menu_matrix(p_days => 90, p_net => true, p_restaurant_id => s.rid)->'matrix_items') e
+    )
+    select count(*) into v_mismatch
+    from grp g
+    full outer join singles s using (k)
+    where g.q is distinct from s.q;
+
+    if v_mismatch <> 0 then
+      raise exception 'T6 FAIL: % dishes have different quadrants between Group and Single-Store views', v_mismatch;
+    end if;
+    raise notice 'T6 PASS: 0 quadrant mismatches between Group view and Single-Store views across all stores';
+  end;
 
   -- ==============================================================================================
   -- T5: Role isolation, cross-store 42501 on BOTH RPCs, postgres ownership, and grants
@@ -511,7 +544,7 @@ begin
 
   -- 5e. Ownership & privilege audit
   foreach v_fn in array array[
-    'menu_matrix', 'menu_attach_and_pairs',
+    'menu_matrix', 'menu_attach_and_pairs', '_refresh_menu_summaries', 'refresh_all',
     '_menu_item_channel', '_menu_canon_name', '_menu_is_set_menu',
     '_menu_non_dish_bucket', '_menu_major_group', '_menu_vat_divisor'
   ] loop

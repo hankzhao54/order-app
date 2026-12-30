@@ -4,6 +4,7 @@ import {
   QUADRANT_SYMBOL,
   attachBarWidthPct,
   computeScatterLayout,
+  findOverlappingPoints,
   reconciliationRegularSum,
   sortCoPairs,
   sumMatrixRows,
@@ -152,5 +153,40 @@ describe('menuMatrix helpers', () => {
     ]
     expect(sortCoPairs(pairs, 'co_receipts')[0].item_a).toBe('A')
     expect(sortCoPairs(pairs, 'lift')[0].item_a).toBe('C')
+  })
+
+  it('plots relative-mode scatter at 1.0x store-median crosshairs and groups overlapping points', () => {
+    const items = [
+      mkItem({
+        item_key: '3:a', restaurant_id: 3, store_name: '101 Bistro', display_name: 'Big Star',
+        qty: 600, unit_margin_net: 3000, store_median_qty: 300, store_median_unit_margin: 2000,
+        rel_qty: 2.0, rel_unit_margin: 1.5, revenue: 1_800_000, quadrant: 'star',
+      }),
+      mkItem({
+        item_key: '1:b', restaurant_id: 1, store_name: '101 Tigris', display_name: 'Small Star Same Spot',
+        qty: 400, unit_margin_net: 2400, store_median_qty: 200, store_median_unit_margin: 1600,
+        rel_qty: 2.0, rel_unit_margin: 1.5, revenue: 500_000, quadrant: 'star',
+      }),
+      mkItem({
+        item_key: '1:c', restaurant_id: 1, store_name: '101 Tigris', display_name: 'Low Vol',
+        qty: 80, unit_margin_net: 800, store_median_qty: 200, store_median_unit_margin: 1600,
+        rel_qty: 0.4, rel_unit_margin: 0.5, revenue: 120_000, quadrant: 'dog',
+      }),
+    ]
+    const layout = computeScatterLayout(items, null, null, { mode: 'relative' })
+    expect(layout.mode).toBe('relative')
+    expect(layout.medianX).not.toBeNull()
+    expect(layout.medianY).not.toBeNull()
+    // Stars sit strictly top-right of 1.0x crosshair; lower-vol sits strictly bottom-left
+    const starPt = layout.points.find(p => p.item.item_key === '3:a')!
+    const lowPt = layout.points.find(p => p.item.item_key === '1:c')!
+    expect(starPt.cx).toBeGreaterThan(layout.medianX!)
+    expect(starPt.cy).toBeLessThan(layout.medianY!)
+    expect(lowPt.cx).toBeLessThan(layout.medianX!)
+    expect(lowPt.cy).toBeGreaterThan(layout.medianY!)
+    // Overlapping stars at identical relative coordinates are grouped for individual selection
+    const cluster = findOverlappingPoints(layout.points, starPt)
+    expect(cluster.map(c => c.item_key)).toEqual(['3:a', '1:b'])
+    expect(findOverlappingPoints(layout.points, lowPt).map(c => c.item_key)).toEqual(['1:c'])
   })
 })

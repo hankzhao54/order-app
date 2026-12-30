@@ -203,6 +203,16 @@ export interface MenuVariant {
   cost_status: 'ok' | UnverifiedReason
 }
 
+export interface MenuStoreMedian {
+  restaurant_id: number
+  store_name: string
+  verified_count: number
+  comparable_count: number
+  low_sample: boolean
+  median_qty: number | null
+  median_unit_margin: number | null
+}
+
 export interface MenuMatrixItem {
   item_key: string
   restaurant_id: number
@@ -217,6 +227,12 @@ export interface MenuMatrixItem {
   last_sold_date: string
   is_insufficient: boolean
   quadrant: MenuQuadrant
+  store_median_qty?: number | null
+  store_median_unit_margin?: number | null
+  store_comparable_count?: number
+  store_low_sample?: boolean
+  rel_qty?: number | null
+  rel_unit_margin?: number | null
   revenue: number
   revenue_net: number
   revenue_gross: number
@@ -267,6 +283,8 @@ export interface MenuGroupSummary {
   insufficient_count: number
   median_qty: number | null
   median_unit_margin: number | null
+  store_medians?: MenuStoreMedian[]
+  has_low_sample_store?: boolean
   revenue: number
   revenue_net: number
   total_margin_net: number
@@ -324,6 +342,7 @@ export interface MenuMatrixThresholds {
   min_sold_days: number
   min_qty: number
   median_method: string
+  min_store_comparable?: number
   unverified_warn_pct: number
 }
 

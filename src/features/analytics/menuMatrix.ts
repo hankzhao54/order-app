@@ -27,6 +27,8 @@ export const QUADRANT_SYMBOL: Record<MenuQuadrant, string> = {
   insufficient_data: '○',
 }
 
+export type ScatterMode = 'raw' | 'relative'
+
 export interface ScatterPoint {
   item: MenuMatrixItem
   cx: number
@@ -39,6 +41,7 @@ export interface ScatterPoint {
 }
 
 export interface ScatterLayout {
+  mode: ScatterMode
   width: number
   height: number
   padLeft: number
@@ -52,11 +55,13 @@ export interface ScatterLayout {
   medianY: number | null
   xTicks: { value: number; x: number }[]
   yTicks: { value: number; y: number }[]
+  /** Points ordered largest-first so smaller dots render on top and stay clickable. */
   points: ScatterPoint[]
 }
 
 function niceCeil(v: number): number {
   if (v <= 0) return 10
+  if (v <= 3) return Math.ceil(v * 2) / 2
   const exp = Math.floor(Math.log10(v))
   const mag = Math.pow(10, exp)
   const norm = v / mag
@@ -75,17 +80,34 @@ function truncateLabel(name: string, maxChars = 16): string {
   return `${s.slice(0, maxChars - 1)}…`
 }
 
+function itemRelX(i: MenuMatrixItem): number {
+  if (i.rel_qty != null) return i.rel_qty
+  if (i.store_median_qty && i.store_median_qty > 0) return i.qty / i.store_median_qty
+  return 1
+}
+
+function itemRelY(i: MenuMatrixItem): number {
+  if (i.rel_unit_margin != null) return i.rel_unit_margin
+  if (i.store_median_unit_margin && i.store_median_unit_margin > 0) {
+    return i.unit_margin_net / i.store_median_unit_margin
+  }
+  return 1
+}
+
 /**
  * Compute SVG coordinates + collision-free label placements for the 4-quadrant scatter plot.
- * Points are sized by revenue (sqrt scale) and labeled greedily in descending revenue order
- * so labels never overlap each other or clip outside the plot area.
+ * - `raw` mode (single store): X = qty sold, Y = unit net margin (Ft), crosshairs at store medians.
+ * - `relative` mode (multi-store group): X = qty / own store median, Y = unit margin / own store
+ *   median, crosshairs at 1.0x / 1.0x so every dish visually matches its store-scoped quadrant.
+ * Points are ordered largest-first so smaller dots always draw on top of larger dots.
  */
 export function computeScatterLayout(
   items: readonly MenuMatrixItem[],
   medianQty: number | null,
   medianMargin: number | null,
-  opts?: { width?: number; height?: number; maxLabels?: number },
+  opts?: { width?: number; height?: number; maxLabels?: number; mode?: ScatterMode },
 ): ScatterLayout {
+  const mode: ScatterMode = opts?.mode ?? 'raw'
   const width = opts?.width ?? 760
   const height = opts?.height ?? 380
   const padLeft = 68
@@ -97,35 +119,51 @@ export function computeScatterLayout(
   const plotW = width - padLeft - padRight
   const plotH = height - padTop - padBottom
 
-  const rawMaxQty = Math.max(10, medianQty ?? 0, ...items.map(i => i.qty))
+  const getXVal = (i: MenuMatrixItem) => (mode === 'relative' ? itemRelX(i) : i.qty)
+  const getYVal = (i: MenuMatrixItem) => (mode === 'relative' ? itemRelY(i) : i.unit_margin_net)
+
+  const effMedX = mode === 'relative' ? 1 : medianQty
+  const effMedY = mode === 'relative' ? 1 : medianMargin
+
+  const rawMaxQty =
+    mode === 'relative'
+      ? Math.max(2, ...items.map(getXVal))
+      : Math.max(10, effMedX ?? 0, ...items.map(getXVal))
   const maxQty = niceCeil(rawMaxQty * 1.08)
 
-  const rawMinMargin = Math.min(0, medianMargin ?? 0, ...items.map(i => i.unit_margin_net))
-  const rawMaxMargin = Math.max(500, medianMargin ?? 0, ...items.map(i => i.unit_margin_net))
-  const minMargin = niceFloor(rawMinMargin * 1.08)
+  const rawMinMargin = Math.min(0, effMedY ?? 0, ...items.map(getYVal))
+  const rawMaxMargin =
+    mode === 'relative'
+      ? Math.max(2, ...items.map(getYVal))
+      : Math.max(500, effMedY ?? 0, ...items.map(getYVal))
+  const minMargin = mode === 'relative' ? (rawMinMargin < 0 ? Math.floor(rawMinMargin * 2) / 2 : 0) : niceFloor(rawMinMargin * 1.08)
   const maxMargin = niceCeil(rawMaxMargin * 1.12)
-  const marginSpan = Math.max(1, maxMargin - minMargin)
+  const marginSpan = Math.max(0.1, maxMargin - minMargin)
 
-  const xOf = (qty: number) => padLeft + (Math.max(0, qty) / maxQty) * plotW
-  const yOf = (m: number) => padTop + plotH - ((m - minMargin) / marginSpan) * plotH
+  const xOf = (v: number) => padLeft + (Math.max(0, v) / maxQty) * plotW
+  const yOf = (v: number) => padTop + plotH - ((v - minMargin) / marginSpan) * plotH
 
   const maxRev = Math.max(1, ...items.map(i => Math.max(0, i.revenue)))
   const rOf = (rev: number) => 5 + Math.sqrt(Math.max(0, rev) / maxRev) * 11
 
   const xTicks = [0, 0.25, 0.5, 0.75, 1].map(f => {
-    const val = Math.round(maxQty * f)
+    const val = mode === 'relative' ? Math.round(maxQty * f * 10) / 10 : Math.round(maxQty * f)
     return { value: val, x: xOf(val) }
   })
   const yTicks = [0, 0.25, 0.5, 0.75, 1].map(f => {
-    const val = Math.round(minMargin + marginSpan * f)
+    const val =
+      mode === 'relative'
+        ? Math.round((minMargin + marginSpan * f) * 10) / 10
+        : Math.round(minMargin + marginSpan * f)
     return { value: val, y: yOf(val) }
   })
 
   // Sort by revenue descending so top revenue dishes get priority for collision-free labels
+  // AND larger dots render first so smaller dots sit on top and remain clickable.
   const sorted = [...items].sort((a, b) => b.revenue - a.revenue)
   const dotBoxes = sorted.map(item => {
-    const cx = xOf(item.qty)
-    const cy = yOf(item.unit_margin_net)
+    const cx = xOf(getXVal(item))
+    const cy = yOf(getYVal(item))
     const r = rOf(item.revenue) + 3
     return { x1: cx - r, y1: cy - r, x2: cx + r, y2: cy + r }
   })
@@ -138,8 +176,8 @@ export function computeScatterLayout(
   ) => boxes.some(b => !(box.x2 < b.x1 || box.x1 > b.x2 || box.y2 < b.y1 || box.y1 > b.y2))
 
   const points: ScatterPoint[] = sorted.map(item => {
-    const cx = xOf(item.qty)
-    const cy = yOf(item.unit_margin_net)
+    const cx = xOf(getXVal(item))
+    const cy = yOf(getYVal(item))
     const r = rOf(item.revenue)
     const shortLabel = truncateLabel(item.display_name, 16)
     const estW = Math.max(48, shortLabel.length * 6.8 + 10)
@@ -150,7 +188,6 @@ export function computeScatterLayout(
     let labelY = cy - r - 6
 
     if (labelCount < maxLabels) {
-      // Try 4 candidate positions around the dot: top, bottom, right, left (avoiding both labels AND dots)
       const candidates = [
         { lx: cx, ly: cy - r - 6, x1: cx - estW / 2, y1: cy - r - 6 - estH, x2: cx + estW / 2, y2: cy - r - 2 },
         { lx: cx, ly: cy + r + 14, x1: cx - estW / 2, y1: cy + r + 2, x2: cx + estW / 2, y2: cy + r + 16 },
@@ -175,6 +212,7 @@ export function computeScatterLayout(
   })
 
   return {
+    mode,
     width,
     height,
     padLeft,
@@ -184,12 +222,36 @@ export function computeScatterLayout(
     maxQty,
     minMargin,
     maxMargin,
-    medianX: medianQty != null ? xOf(medianQty) : null,
-    medianY: medianMargin != null ? yOf(medianMargin) : null,
+    medianX: effMedX != null ? xOf(effMedX) : null,
+    medianY: effMedY != null ? yOf(effMedY) : null,
     xTicks,
     yTicks,
     points,
   }
+}
+
+/**
+ * Find all scatter points overlapping or sitting within clickable proximity of `target`,
+ * with `target` first and remaining neighbors sorted by revenue descending so every
+ * overlapping dot can be individually selected in the Dish Detail sheet.
+ */
+export function findOverlappingPoints(
+  points: readonly ScatterPoint[],
+  target: ScatterPoint,
+  minRadiusPx = 14,
+): MenuMatrixItem[] {
+  const hits = points.filter(p => {
+    if (p.item.item_key === target.item.item_key) return true
+    const dist = Math.hypot(p.cx - target.cx, p.cy - target.cy)
+    const threshold = Math.max(minRadiusPx, (p.r + target.r) * 0.85)
+    return dist <= threshold
+  })
+  hits.sort((a, b) => {
+    if (a.item.item_key === target.item.item_key) return -1
+    if (b.item.item_key === target.item.item_key) return 1
+    return b.item.revenue - a.item.revenue
+  })
+  return hits.map(p => p.item)
 }
 
 /** Exact sum of visible matrix rows so footer total always equals the sum of displayed rows. */
