@@ -177,6 +177,103 @@ export interface WeekdayHourHeatmap {
   meta: HeatmapMeta
 }
 
+// ---- daily sales detail table (034) --------------------------------------------------------------
+export type DailySalesDayStatus = 'open' | 'closed' | 'unclosed' | 'no_data'
+
+export interface DailySalesStoreRow {
+  restaurant_id: number
+  restaurant_name: string
+  status: DailySalesDayStatus
+  revenue: number | null
+  wow_pct: number | null
+  wow_prev_revenue: number | null
+  wow_prev_status: DailySalesDayStatus | null
+  receipts: number | null
+  guests: number | null
+  rev_per_guest: number | null
+  discount: number | null
+  storno_receipts: number | null
+  storno_rate: number | null
+  missing_guest_receipts: number
+}
+
+export interface DailySalesRow {
+  business_date: string
+  dow: number // ISO 1=Mon .. 7=Sun
+  status: DailySalesDayStatus
+  open_store_count: number
+  unclosed_store_count: number
+  closed_store_count: number
+  no_data_store_count: number
+  revenue: number | null
+  wow_pct: number | null
+  wow_prev_revenue: number | null
+  wow_prev_status: DailySalesDayStatus | null
+  wow_store_mismatch: boolean
+  wow_prev_open_store_count: number
+  receipts: number | null
+  guests: number | null
+  rev_per_guest: number | null
+  discount: number | null
+  storno_receipts: number | null
+  storno_rate: number | null
+  missing_guest_receipts: number
+  stores: DailySalesStoreRow[]
+}
+
+export interface DailySalesTotals {
+  revenue: number
+  revenue_net: number
+  revenue_gross: number
+  receipts: number
+  guests: number
+  guests_exact: number
+  rev_per_guest: number | null
+  discount: number
+  storno_receipts: number
+  storno_rate: number | null
+  receipts_with_guests: number
+  missing_guest_receipts: number
+  missing_guest_pct: number
+}
+
+export interface DailySalesAvg {
+  open_days: number
+  revenue: number | null
+  receipts: number | null
+  guests: number | null
+  rev_per_guest: number | null
+  discount: number | null
+  storno_receipts: number | null
+  storno_rate: number | null
+}
+
+export interface DailySalesMeta {
+  calendar_days: number
+  open_days: number
+  closed_days: number
+  unclosed_days: number
+  no_data_days: number
+  is_group: boolean
+  store_count: number
+  restaurant_id: number | null
+  restaurant_name: string | null
+  discount_basis: 'gross'
+  discount_includes_internal: boolean
+  per_guest_basis: string
+}
+
+export interface DailySalesTableResponse {
+  from: string
+  to: string
+  net: boolean
+  latest_complete_date: string | null
+  rows: DailySalesRow[]
+  totals: DailySalesTotals
+  daily_avg: DailySalesAvg
+  meta: DailySalesMeta
+}
+
 export interface PriceAlertSupplier {
   supplier_name: string | null
   is_blank_supplier: boolean
@@ -596,6 +693,22 @@ export const getWeekdayHourHeatmap = (p: {
     p_net: p.net,
     p_days: p.days ?? null,
     p_restaurant_id: p.restaurantId ?? null,
+  })
+export const getDailySalesTable = (p: {
+  from?: string
+  to?: string
+  net: boolean
+  days?: number | null
+  restaurantId?: number | null
+  includeStores?: boolean
+}) =>
+  arpc<DailySalesTableResponse>('daily_sales_table', {
+    p_from: d(p.from),
+    p_to: d(p.to),
+    p_net: p.net,
+    p_days: p.days ?? null,
+    p_restaurant_id: p.restaurantId ?? null,
+    p_include_stores: p.includeStores ?? true,
   })
 export const getPurchasing = (p: { from?: string; to?: string; days?: number | null }) =>
   arpc<Purchasing>('purchasing', { p_from: d(p.from), p_to: d(p.to), p_days: p.days ?? null })
