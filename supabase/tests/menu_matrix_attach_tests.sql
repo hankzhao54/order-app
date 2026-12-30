@@ -544,7 +544,7 @@ begin
 
   -- 5e. Ownership & privilege audit
   foreach v_fn in array array[
-    'menu_matrix', 'menu_attach_and_pairs', '_refresh_menu_summaries', 'refresh_all',
+    'menu_matrix', 'menu_attach_and_pairs', '_refresh_menu_summaries', '_menu_logic_fingerprint', 'refresh_all',
     '_menu_item_channel', '_menu_canon_name', '_menu_is_set_menu',
     '_menu_non_dish_bucket', '_menu_major_group', '_menu_vat_divisor'
   ] loop
