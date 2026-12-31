@@ -81,6 +81,28 @@ describe('lookupTranslation & matchesWithZh', () => {
     expect(matchesWithZh(['Marhalábszár'], '鸡肉', index, 'ingredient')).toBe(false)
     expect(matchesWithZh(['Cashew Nuts', 'Kesu dió'], 'cashew', index, 'catalog_item')).toBe(true)
   })
+
+  it('falls back to channel-prefixed product translations with Chinese channel prefix stripped without overriding manual base rows', () => {
+    const idx = buildTranslationIndex([
+      { entity_type: 'product', source_text_hu: 'TA Tyúkleves', name_zh: '外带 老母鸡汤面', is_manual: false },
+      { entity_type: 'product', source_text_hu: 'Elvitel Kung Pao Padlizsán', name_zh: '外带 宫保茄子', is_manual: false },
+      { entity_type: 'product', source_text_hu: 'EBÉD Fehér Leves', name_zh: '午市 白汤面', is_manual: false },
+      { entity_type: 'product', source_text_hu: 'DC Sült Karfiol', name_zh: '美食节 烤花菜', is_manual: false },
+      { entity_type: 'product', source_text_hu: 'Delivery Shou Pa Csirke', name_zh: '外卖 鸡肉饭', is_manual: false },
+      { entity_type: 'product', source_text_hu: 'Shou Pa Csirke', name_zh: '招牌手扒鸡', is_manual: true },
+    ])
+    expect(lookupTranslation(idx, 'product', 'Tyúkleves')).toBe('老母鸡汤面')
+    expect(lookupTranslation(idx, 'product', 'Kung Pao Padlizsán')).toBe('宫保茄子')
+    expect(lookupTranslation(idx, 'product', 'Fehér Leves')).toBe('白汤面')
+    expect(lookupTranslation(idx, 'product', 'Sült Karfiol')).toBe('烤花菜')
+    // Manual direct translation MUST win over prefixed fallback
+    expect(lookupTranslation(idx, 'product', 'Shou Pa Csirke')).toBe('招牌手扒鸡')
+    // Editing a fallback dish resolves to the clean base key, not the prefixed source row
+    expect(resolveEditKey(idx, 'product', 'Tyúkleves')).toEqual({
+      entityType: 'product',
+      sourceKey: 'Tyúkleves',
+    })
+  })
 })
 
 describe('fetchAllTranslations pagination', () => {

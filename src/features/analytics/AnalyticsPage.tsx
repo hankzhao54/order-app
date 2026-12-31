@@ -15,6 +15,7 @@ import { ValuationGuardrailsPanel } from './ValuationGuardrailsPanel'
 import { PriceSurgeSection } from './PriceSurgeSection'
 import { StaffRiskSalesSection } from './StaffRiskSalesSection'
 import { WeekdayHourHeatmapSection } from './WeekdayHourHeatmapSection'
+import { MenuMatrixAttachSection } from './MenuMatrixAttachSection'
 import {
   DATE_PRESETS,
   type DatePreset,
@@ -291,6 +292,15 @@ function Sales({ L, scope }: Props) {
     <>
       <RangeBar L={L} range={range} setRange={onRangeChange} from={trend.data?.from ?? from} to={trend.data?.to ?? to} net={net} setNet={setNet} />
       <WeekdayHourHeatmapSection
+        L={L}
+        lang={lang}
+        scope={scope}
+        from={from}
+        to={to}
+        days={days}
+        net={net}
+      />
+      <MenuMatrixAttachSection
         L={L}
         lang={lang}
         scope={scope}
