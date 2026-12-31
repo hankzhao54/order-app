@@ -23,6 +23,16 @@ export const UTF8_BOM = '\uFEFF'
  */
 export const CSV_DELIMITER = ';'
 
+/** Replace every `{key}` occurrence in a template string (handles repeated placeholders safely). */
+export function fillTemplate(
+  template: string,
+  vars: Record<string, string | number>,
+): string {
+  return template.replace(/\{(\w+)\}/g, (match, key: string) =>
+    Object.prototype.hasOwnProperty.call(vars, key) ? String(vars[key]) : match,
+  )
+}
+
 /** Whether a [from, to] range crosses calendar years (so rows should include YYYY). */
 export function spansMultipleYears(
   from: string | null | undefined,
@@ -198,10 +208,11 @@ export function buildDailySalesCsv(
   const dayWowNote = (row: DailySalesRow): string => {
     if (row.status === 'unclosed') return L('dsUnclosedIncomplete')
     if (row.wow_store_mismatch) {
-      return L('dsWowStoreMismatchDetail')
-        .replace('{cur}', String(row.open_store_count))
-        .replace('{prev}', String(row.wow_prev_open_store_count))
-        .replace('{total}', String(data.meta.store_count))
+      return fillTemplate(L('dsWowStoreMismatchDetail'), {
+        cur: row.open_store_count,
+        prev: row.wow_prev_open_store_count,
+        total: data.meta.store_count,
+      })
     }
     return ''
   }
@@ -218,7 +229,7 @@ export function buildDailySalesCsv(
       numCell(row.wow_pct, 1),
       txt(dayWowNote(row)),
       numCell(row.receipts, 0),
-      numCell(row.guests, 2),
+      numCell(row.guests, 0),
       numCell(row.rev_per_guest, 0),
       numCell(row.discount, 0),
       numCell(row.storno_receipts, 0),
@@ -237,7 +248,7 @@ export function buildDailySalesCsv(
           numCell(st.wow_pct, 1),
           txt(st.status === 'unclosed' ? L('dsUnclosedIncomplete') : ''),
           numCell(st.receipts, 0),
-          numCell(st.guests, 2),
+          numCell(st.guests, 0),
           numCell(st.rev_per_guest, 0),
           numCell(st.discount, 0),
           numCell(st.storno_receipts, 0),
@@ -271,7 +282,7 @@ export function buildDailySalesCsv(
     txt(''),
     ...(effectiveMode === 'with_stores' ? [txt(L('dsCsvLevelSummary'))] : []),
     txt(scopeLabel),
-    txt(L('dsDailyAvgDenom').replace('{n}', String(data.daily_avg.open_days))),
+    txt(fillTemplate(L('dsDailyAvgDenom'), { n: data.daily_avg.open_days })),
     numCell(data.daily_avg.revenue, 0),
     numCell(null, 1),
     txt(''),

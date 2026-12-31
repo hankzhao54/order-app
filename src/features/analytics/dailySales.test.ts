@@ -6,6 +6,7 @@ import {
   UTF8_BOM,
   buildDailySalesCsv,
   buildDailySalesCsvFilename,
+  fillTemplate,
   formatCsvNumber,
   formatDailyDate,
   formatWowDisplay,
@@ -208,11 +209,11 @@ describe('dailySales helpers & CSV export', () => {
     expect(lines[0]).toContain(`营业额 (不含税, Ft)${CSV_DELIMITER}`)
     expect(lines[0]).toContain(`折扣总额 (含税, Ft)`)
 
-    // 2026-12-26 mismatch row: negative WoW stays numeric (-86), mismatch note populated
+    // 2026-12-26 mismatch row: negative WoW stays numeric (-86), mismatch note fully resolved (no {total})
     const cols26 = lines[2].split(CSV_DELIMITER)
     expect(cols26[0]).toBe('2026-12-26')
     expect(cols26[5]).toBe('-86')
-    expect(cols26[6]).toContain('营业门店不同')
+    expect(cols26[6]).toBe('营业门店不同（1/4 店 vs 上周 4/4 店）')
 
     // 2026-12-25 closed day: numeric cells are empty (NOT 0!)
     const cols25 = lines[3].split(CSV_DELIMITER)
@@ -240,11 +241,51 @@ describe('dailySales helpers & CSV export', () => {
 
     // Header + 3 day rows + 2 store rows under day 0 + Totals + Daily Avg = 8 lines
     expect(lines).toHaveLength(8)
-    // Evil store name escaped, negative discount (-890) preserved as number!
+    // Evil store name escaped, negative discount (-890) preserved as number, fractional guests (110.5) rounded to integer (111)!
     expect(lines[2]).toContain("'=EVIL_STORE")
     expect(lines[3]).toContain(';-890;')
     expect(lines[3]).toContain(';-4,5;')
-    expect(lines[3]).toContain(';110,5;')
+    expect(lines[3]).toContain(';111;')
+    // Daily Avg guests retains 1 decimal (573,5)
+    expect(lines[7]).toContain(';573,5;')
+  })
+
+  it('replaces repeated placeholders and ensures zero { or } characters in any exported CSV cell across zh, hu, en', () => {
+    expect(fillTemplate('营业门店不同（{cur}/{total} 店 vs 上周 {prev}/{total} 店）', { cur: 1, prev: 4, total: 4 })).toBe(
+      '营业门店不同（1/4 店 vs 上周 4/4 店）',
+    )
+
+    const data = sampleResponse()
+    // Also add fractional daily guests & an unclosed row to exercise every template path
+    data.rows[0].guests = 618.99
+    data.rows.push({
+      ...data.rows[2],
+      business_date: '2026-12-30',
+      dow: 3,
+      status: 'unclosed',
+      open_store_count: 0,
+      unclosed_store_count: 1,
+      closed_store_count: 3,
+    })
+
+    for (const lang of ['zh', 'hu', 'en'] as const) {
+      const L = useL(lang)
+      for (const mode of ['summary', 'with_stores'] as const) {
+        const csv = buildDailySalesCsv(data, { mode, lang, L })
+        const lines = csv.slice(1).trim().split('\r\n')
+        for (const line of lines) {
+          for (const cell of line.split(CSV_DELIMITER)) {
+            expect(cell, `Unreplaced placeholder in ${lang}/${mode}: ${cell}`).not.toMatch(/[{}]/)
+          }
+        }
+        // Day row with 618.99 guests must export rounded integer 619 (not 618,99)
+        expect(lines[1]).toContain(';619;')
+        expect(lines[1]).not.toContain('618,99')
+        // Mismatch note must contain 1/4 and 4/4
+        expect(csv).toContain('1/4')
+        expect(csv).toContain('4/4')
+      }
+    }
   })
 
   it('formats dates with weekday & detects multi-year ranges cleanly', () => {

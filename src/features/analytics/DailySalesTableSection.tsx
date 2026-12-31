@@ -18,6 +18,7 @@ import {
   PAGE_STEP_DAYS,
   buildDailySalesCsv,
   buildDailySalesCsvFilename,
+  fillTemplate,
   formatDailyDate,
   formatWowDisplay,
   spansMultipleYears,
@@ -158,10 +159,11 @@ export function DailySalesTableSection({
         {mismatch && (
           <span
             className="ds-mismatch-tag"
-            title={L('dsWowStoreMismatchDetail')
-              .replace('{cur}', String(curStores ?? 0))
-              .replace('{prev}', String(prevStores ?? 0))
-              .replace('{total}', String(totalStores ?? 0))}
+            title={fillTemplate(L('dsWowStoreMismatchDetail'), {
+              cur: curStores ?? 0,
+              prev: prevStores ?? 0,
+              total: totalStores ?? 0,
+            })}
           >
             <AlertTriangle size={11} aria-hidden />
             <span>
@@ -202,11 +204,13 @@ export function DailySalesTableSection({
               {freshnessDate && (
                 <Badge tone="neutral" className="ds-fresh-badge">
                   <Clock size={12} aria-hidden />
-                  <span>{L('hmFreshness').replace('{d}', fmtDate(freshnessDate))}</span>
+                  <span>{fillTemplate(L('hmFreshness'), { d: fmtDate(freshnessDate) })}</span>
                 </Badge>
               )}
             </div>
-            <p className="muted small ds-sub">{L('dsSub')}</p>
+            <p className="muted small ds-sub">
+              {(data ? isGroup : (multiStore && storeId === 'group')) ? L('dsSub') : L('dsSubSingle')}
+            </p>
           </div>
 
           <div className="ds-controls">
@@ -242,7 +246,7 @@ export function DailySalesTableSection({
                 )}
               </div>
             ) : activeStoreName ? (
-              <Badge tone="info">{L('storeNote').replace('{s}', activeStoreName)}</Badge>
+              <Badge tone="info">{fillTemplate(L('storeNote'), { s: activeStoreName })}</Badge>
             ) : null}
 
             <div className="ds-export-controls">
@@ -251,35 +255,34 @@ export function DailySalesTableSection({
                   <Button
                     size="sm"
                     variant="secondary"
+                    icon={<Download size={14} aria-hidden />}
+                    loading={exportingMode === 'summary'}
                     disabled={q.isPending || !data || rows.length === 0 || exportingMode !== null}
                     onClick={() => handleExport('summary')}
                   >
-                    <Download size={14} aria-hidden />
-                    <span>
-                      {exportingMode === 'summary' ? L('dsExporting') : L('dsExportSummary')}
-                    </span>
+                    {exportingMode === 'summary' ? L('dsExporting') : L('dsExportSummary')}
                   </Button>
                   <Button
                     size="sm"
                     variant="secondary"
+                    icon={<Download size={14} aria-hidden />}
+                    loading={exportingMode === 'with_stores'}
                     disabled={q.isPending || !data || rows.length === 0 || exportingMode !== null}
                     onClick={() => handleExport('with_stores')}
                   >
-                    <Download size={14} aria-hidden />
-                    <span>
-                      {exportingMode === 'with_stores' ? L('dsExporting') : L('dsExportWithStores')}
-                    </span>
+                    {exportingMode === 'with_stores' ? L('dsExporting') : L('dsExportWithStores')}
                   </Button>
                 </>
               ) : (
                 <Button
                   size="sm"
                   variant="secondary"
+                  icon={<Download size={14} aria-hidden />}
+                  loading={exportingMode !== null}
                   disabled={q.isPending || !data || rows.length === 0 || exportingMode !== null}
                   onClick={() => handleExport('summary')}
                 >
-                  <Download size={14} aria-hidden />
-                  <span>{exportingMode ? L('dsExporting') : L('dsExportCsv')}</span>
+                  {exportingMode ? L('dsExporting') : L('dsExportCsv')}
                 </Button>
               )}
             </div>
@@ -501,7 +504,7 @@ export function DailySalesTableSection({
                               {row.receipts != null ? num(row.receipts, 0, lang) : <span className="muted">—</span>}
                             </td>
                             <td className="num ds-nowrap">
-                              {row.guests != null ? num(row.guests, 2, lang) : <span className="muted">—</span>}
+                              {row.guests != null ? num(row.guests, 0, lang) : <span className="muted">—</span>}
                             </td>
                             <td className="num ds-nowrap">
                               {row.rev_per_guest != null ? huf(row.rev_per_guest, lang) : <span className="muted">—</span>}
@@ -545,7 +548,7 @@ export function DailySalesTableSection({
                                   {st.receipts != null ? num(st.receipts, 0, lang) : <span className="muted">—</span>}
                                 </td>
                                 <td className="num ds-nowrap">
-                                  {st.guests != null ? num(st.guests, 2, lang) : <span className="muted">—</span>}
+                                  {st.guests != null ? num(st.guests, 0, lang) : <span className="muted">—</span>}
                                 </td>
                                 <td className="num ds-nowrap">
                                   {st.rev_per_guest != null ? huf(st.rev_per_guest, lang) : <span className="muted">—</span>}
@@ -737,7 +740,7 @@ export function DailySalesTableSection({
                           <div>
                             <span className="muted small">{L('dsColGuests')}</span>
                             <b className="ds-nowrap">
-                              {row.guests != null ? num(row.guests, 2, lang) : '—'}
+                              {row.guests != null ? num(row.guests, 0, lang) : '—'}
                             </b>
                           </div>
                           <div>
@@ -809,7 +812,7 @@ export function DailySalesTableSection({
                                       {L('dsColReceipts')}: {st.receipts != null ? num(st.receipts, 0, lang) : '—'}
                                     </span>
                                     <span className="ds-nowrap">
-                                      {L('dsColGuests')}: {st.guests != null ? num(st.guests, 2, lang) : '—'}
+                                      {L('dsColGuests')}: {st.guests != null ? num(st.guests, 0, lang) : '—'}
                                     </span>
                                     <span className="ds-nowrap">
                                       {L('dsColPerGuest')}: {st.rev_per_guest != null ? huf(st.rev_per_guest, lang) : '—'}
@@ -881,7 +884,8 @@ export function DailySalesTableSection({
             {/* Methodology & reconciliation footnotes */}
             <div className="ds-footnotes muted small">
               <p>{L('dsDiscountFootnote')}</p>
-              <p>{L('dsPerGuestFootnote').replace('{basis}', taxTag)}</p>
+              <p>{fillTemplate(L('dsPerGuestFootnote'), { basis: taxTag })}</p>
+              <p>{L('dsGuestsRoundingFootnote')}</p>
               <p>{L('dsWowFootnote')}</p>
             </div>
           </>
