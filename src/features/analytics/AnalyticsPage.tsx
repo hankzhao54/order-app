@@ -16,6 +16,7 @@ import { PriceSurgeSection } from './PriceSurgeSection'
 import { StaffRiskSalesSection } from './StaffRiskSalesSection'
 import { WeekdayHourHeatmapSection } from './WeekdayHourHeatmapSection'
 import { DailySalesTableSection } from './DailySalesTableSection'
+import { MenuMatrixAttachSection } from './MenuMatrixAttachSection'
 import {
   DATE_PRESETS,
   type DatePreset,
@@ -301,6 +302,15 @@ function Sales({ L, scope }: Props) {
         net={net}
       />
       <DailySalesTableSection
+        L={L}
+        lang={lang}
+        scope={scope}
+        from={from}
+        to={to}
+        days={days}
+        net={net}
+      />
+      <MenuMatrixAttachSection
         L={L}
         lang={lang}
         scope={scope}

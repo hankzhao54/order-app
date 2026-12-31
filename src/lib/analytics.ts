@@ -274,6 +274,261 @@ export interface DailySalesTableResponse {
   meta: DailySalesMeta
 }
 
+// ---- menu 4-quadrant matrix & attach rate (031) --------------------------------------------------
+export type MenuMajorGroup = 'mains' | 'sides_desserts' | 'drinks'
+export type MenuQuadrant = 'star' | 'plowhorse' | 'puzzle' | 'dog' | 'insufficient_data'
+export type UnverifiedReason =
+  | 'zero_cost'
+  | 'set_menu'
+  | 'cost_too_low'
+  | 'cost_gte_price'
+  | 'channel_cost_mismatch'
+  | 'missing_cost'
+export type MenuChannel = 'dine_in' | 'delivery' | 'takeaway'
+
+export interface MenuVariant {
+  channel: MenuChannel
+  raw_item: string
+  qty: number
+  revenue: number
+  revenue_net: number
+  revenue_gross: number
+  list_net_price: number
+  unit_cost_net: number | null
+  unit_margin_net: number | null
+  cost_ratio_list_pct: number | null
+  cost_status: 'ok' | UnverifiedReason
+}
+
+export interface MenuStoreMedian {
+  restaurant_id: number
+  store_name: string
+  verified_count: number
+  comparable_count: number
+  low_sample: boolean
+  median_qty: number | null
+  median_unit_margin: number | null
+}
+
+export interface MenuMatrixItem {
+  item_key: string
+  restaurant_id: number
+  store_name: string
+  display_name: string
+  major_group: MenuMajorGroup
+  category: string | null
+  ntak_category: string | null
+  qty: number
+  sold_days: number
+  first_sold_date: string
+  last_sold_date: string
+  is_insufficient: boolean
+  quadrant: MenuQuadrant
+  store_median_qty?: number | null
+  store_median_unit_margin?: number | null
+  store_comparable_count?: number
+  store_low_sample?: boolean
+  rel_qty?: number | null
+  rel_unit_margin?: number | null
+  revenue: number
+  revenue_net: number
+  revenue_gross: number
+  avg_net_price: number
+  avg_gross_price: number
+  list_net_price: number
+  unit_cost_net: number
+  unit_margin_net: number
+  margin_pct: number
+  total_margin_net: number
+  cost_ratio_list_pct: number
+  variant_count: number
+  has_channel_cost_spread: boolean
+  variants: MenuVariant[]
+}
+
+export interface MenuUnverifiedItem {
+  item_key: string
+  restaurant_id: number
+  store_name: string
+  display_name: string
+  major_group: MenuMajorGroup
+  category: string | null
+  ntak_category: string | null
+  reason: UnverifiedReason
+  qty: number
+  sold_days: number
+  revenue: number
+  revenue_net: number
+  revenue_gross: number
+  revenue_share_pct: number
+  list_net_price: number
+  unit_cost_net: number | null
+  cost_ratio_list_pct: number | null
+  unit_margin_net: null
+  margin_pct: null
+  variant_count: number
+  variants: MenuVariant[]
+}
+
+export interface MenuGroupSummary {
+  major_group: MenuMajorGroup
+  verified_count: number
+  star_count: number
+  plowhorse_count: number
+  puzzle_count: number
+  dog_count: number
+  insufficient_count: number
+  median_qty: number | null
+  median_unit_margin: number | null
+  store_medians?: MenuStoreMedian[]
+  has_low_sample_store?: boolean
+  revenue: number
+  revenue_net: number
+  total_margin_net: number
+}
+
+export interface MenuReasonSummary {
+  reason: UnverifiedReason
+  item_count: number
+  revenue: number
+  revenue_net: number
+  revenue_gross: number
+  share_pct: number
+}
+
+export interface MenuUnverifiedSummary {
+  total_dish_revenue: number
+  verified_revenue: number
+  verified_share_pct: number
+  verified_count: number
+  total_unverified_revenue: number
+  total_unverified_share_pct: number
+  total_unverified_count: number
+  set_menu_revenue: number
+  set_menu_share_pct: number
+  set_menu_count: number
+  other_unverified_revenue: number
+  other_unverified_share_pct: number
+  other_unverified_count: number
+  over_30_pct_warning: boolean
+  by_reason: MenuReasonSummary[]
+}
+
+export interface MenuReconciliation {
+  overview_total: number
+  internal_tabs: number
+  regular_total: number
+  verified_dishes: number
+  unverified_dishes: number
+  service_fee: number
+  pos_tips: number
+  packaging_deposit: number
+  merch_voucher_other: number
+  unallocated_discount: number
+  rounding_and_unparsed: number
+  raw_dish_gross_before_discount: number
+  allocated_dish_discount: number
+  overview_receipts: number
+  internal_receipts: number
+  regular_receipts: number
+}
+
+export interface MenuMatrixThresholds {
+  low_cost_pct: number
+  high_cost_pct: number
+  min_sold_days: number
+  min_qty: number
+  median_method: string
+  min_store_comparable?: number
+  unverified_warn_pct: number
+}
+
+export interface MenuMatrixResponse {
+  from: string
+  to: string
+  net: boolean
+  latest_complete_date: string | null
+  restaurant_id: number | null
+  restaurant_name: string | null
+  store_count: number
+  merge_channels: boolean
+  window_open_days: number
+  calendar_days: number
+  thresholds: MenuMatrixThresholds
+  reconciliation: MenuReconciliation
+  unverified_summary: MenuUnverifiedSummary
+  groups: MenuGroupSummary[]
+  matrix_items: MenuMatrixItem[]
+  unverified_items: MenuUnverifiedItem[]
+}
+
+export interface AttachBucketStat {
+  attach_receipts: number
+  attach_rate_pct: number | null
+  avg_check_with: number | null
+  avg_check_without: number | null
+  avg_check_diff: number | null
+  avg_guests_with: number | null
+  avg_guests_without: number | null
+  per_guest_with: number | null
+  per_guest_without: number | null
+  per_guest_diff: number | null
+}
+
+export interface AttachStoreRow {
+  restaurant_id: number | null
+  store_name: string | null
+  is_group: boolean
+  channel: 'dine_in' | 'delivery'
+  total_receipts: number
+  main_receipts: number
+  low_sample: boolean
+  guest_coverage_pct: number
+  drink: AttachBucketStat
+  side: AttachBucketStat
+  addon: AttachBucketStat
+}
+
+export interface CoPairRow {
+  item_a: string
+  item_b: string
+  group_a: MenuMajorGroup | null
+  group_b: MenuMajorGroup | null
+  co_receipts: number
+  cnt_a: number
+  cnt_b: number
+  eligible_receipts: number
+  support_pct: number
+  conf_a_to_b_pct: number
+  conf_b_to_a_pct: number
+  lift: number
+  stores: string[]
+}
+
+export interface MenuAttachAndPairsResponse {
+  from: string
+  to: string
+  net: boolean
+  latest_complete_date: string | null
+  restaurant_id: number | null
+  restaurant_name: string | null
+  store_count: number
+  bucket_definitions: {
+    mains: string[]
+    drinks: string[]
+    sides: string[]
+    addons: string[]
+  }
+  attach_rows: AttachStoreRow[]
+  top_pairs: CoPairRow[]
+  pairs_meta: {
+    min_co_receipts: number
+    min_lift: number
+    total_regular_receipts: number
+    total_qualifying_pairs: number
+  }
+}
+
 export interface PriceAlertSupplier {
   supplier_name: string | null
   is_blank_supplier: boolean
@@ -709,6 +964,28 @@ export const getDailySalesTable = (p: {
     p_days: p.days ?? null,
     p_restaurant_id: p.restaurantId ?? null,
     p_include_stores: p.includeStores ?? true,
+  })
+export const getMenuMatrix = (p: {
+  from?: string; to?: string; net: boolean; days?: number | null; restaurantId?: number | null; mergeChannels?: boolean
+}) =>
+  arpc<MenuMatrixResponse>('menu_matrix', {
+    p_from: d(p.from),
+    p_to: d(p.to),
+    p_net: p.net,
+    p_days: p.days ?? null,
+    p_restaurant_id: p.restaurantId ?? null,
+    p_merge_channels: p.mergeChannels ?? true,
+  })
+export const getMenuAttachAndPairs = (p: {
+  from?: string; to?: string; net: boolean; days?: number | null; restaurantId?: number | null; minPair?: number | null
+}) =>
+  arpc<MenuAttachAndPairsResponse>('menu_attach_and_pairs', {
+    p_from: d(p.from),
+    p_to: d(p.to),
+    p_net: p.net,
+    p_days: p.days ?? null,
+    p_restaurant_id: p.restaurantId ?? null,
+    p_min_pair: p.minPair ?? null,
   })
 export const getPurchasing = (p: { from?: string; to?: string; days?: number | null }) =>
   arpc<Purchasing>('purchasing', { p_from: d(p.from), p_to: d(p.to), p_days: p.days ?? null })

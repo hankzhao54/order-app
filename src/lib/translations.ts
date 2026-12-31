@@ -31,6 +31,7 @@ export interface TranslationIndex {
   ci: Map<string, HuZhRow>
   anyExact: Map<string, HuZhRow>
   anyCi: Map<string, HuZhRow>
+  productByStripped: Map<string, HuZhRow>
 }
 
 export const TRANSLATIONS_QK = ['hu_zh_translations'] as const
@@ -41,6 +42,19 @@ const MAX_PAGES = 25
 const CJK_RE = /[\u4e00-\u9fff]/
 const TRAILING_UNIT_RE = /\s+(?:adag|db|dl|cl|ml|l|kg|g)$/i
 const DUP_VOL_RE = /(\b\d+(?:[.,]\d+)?\s*(?:ml|cl|dl|l))\s+\1$/i
+const HU_CHANNEL_PREFIX_RE = /^(?:delivery|elvitel|ta|eb[eé]d|!?dc|hh)\s+/i
+const ZH_CHANNEL_PREFIX_RE = /^(?:外卖|外送|自取|打包|外带|午市|午餐|堂食|美食节|Dining City|DC|HH)[\s·:\-]+/i
+
+/** Strip Hungarian POS channel prefix (Delivery/Elvitel/TA/EBÉD/DC/HH) and trailing sales unit. */
+export function stripHuChannelPrefix(normalized: string): string {
+  return stripSalesUnit(normalized.replace(HU_CHANNEL_PREFIX_RE, '').trim())
+}
+
+/** Strip leading Chinese channel prefix (外卖/外带/午市/美食节/etc.) when falling back to a prefixed translation. */
+export function stripZhChannelPrefix(zh: string): string {
+  const cleaned = zh.replace(ZH_CHANNEL_PREFIX_RE, '').trim()
+  return cleaned || zh.trim()
+}
 
 /** Identical to Postgres ordering.normalize_hu_key(text). */
 export function normalizeHuKey(text: string | null | undefined): string {
@@ -64,6 +78,7 @@ export function buildTranslationIndex(rows: HuZhRow[]): TranslationIndex {
   const ci = new Map<string, HuZhRow>()
   const anyExact = new Map<string, HuZhRow>()
   const anyCi = new Map<string, HuZhRow>()
+  const productByStripped = new Map<string, HuZhRow>()
 
   for (const r of rows) {
     const key = normalizeHuKey(r.source_text_hu)
@@ -75,9 +90,23 @@ export function buildTranslationIndex(rows: HuZhRow[]): TranslationIndex {
     if (!ci.has(tlk) || r.is_manual) ci.set(tlk, r)
     if (!anyExact.has(key) || r.is_manual) anyExact.set(key, r)
     if (!anyCi.has(lk) || r.is_manual) anyCi.set(lk, r)
+
+    // Secondary fallback map for channel-prefixed product translations (Delivery/Elvitel/TA/EBÉD/DC/HH)
+    // Used ONLY when no direct translation exists for the merged base dish name.
+    if (r.entity_type === 'product' && HU_CHANNEL_PREFIX_RE.test(key)) {
+      const stripped = stripHuChannelPrefix(key).toLowerCase()
+      if (stripped && stripped !== lk) {
+        const prev = productByStripped.get(stripped)
+        const isDeliveryOrTa = /^(?:delivery|elvitel|ta)\s+/i.test(key)
+        const prevIsDeliveryOrTa = prev ? /^(?:delivery|elvitel|ta)\s+/i.test(prev.source_text_hu) : false
+        if (!prev || (r.is_manual && !prev.is_manual) || (isDeliveryOrTa && !prevIsDeliveryOrTa && !prev.is_manual)) {
+          productByStripped.set(stripped, r)
+        }
+      }
+    }
   }
 
-  return { rows, exact, ci, anyExact, anyCi }
+  return { rows, exact, ci, anyExact, anyCi, productByStripped }
 }
 
 export const EMPTY_INDEX: TranslationIndex = buildTranslationIndex([])
@@ -141,6 +170,18 @@ export function lookupTranslationDetail(
           matchedEntityType: baseHit.entity_type,
           isManual: baseHit.is_manual,
         }
+      }
+    }
+
+    // Channel-merged dish fallback: e.g. "Tyúkleves" -> "TA Tyúkleves" ("外带 老母鸡汤面") -> "老母鸡汤面"
+    // Direct exact/case-insensitive matches above ALWAYS win, so manual base translations are never overridden.
+    const prefHit = index.productByStripped.get((base || key).toLowerCase())
+    if (prefHit) {
+      return {
+        nameZh: stripZhChannelPrefix(prefHit.name_zh),
+        matchedKey: base || key,
+        matchedEntityType: 'product',
+        isManual: false,
       }
     }
   }
